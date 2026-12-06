@@ -1,17 +1,57 @@
-from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
-from sqlmodel import Session
+import secrets
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
+from sqlalchemy import delete, text
+from sqlmodel import Session, select
 
 from mock_api.auth import (
+    CurrentUser,
     DUMMY_PASSWORD_HASH,
     create_access_token,
+    hash_password,
     unauthorized,
     verify_password,
 )
 from mock_api.database import get_db
-from mock_api.models import AuthAccountTable, Role, UserTable
+from mock_api.models import AuthAccountTable, AuthSessionTable, Role, UserTable
 
-router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+class AuthRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle_auth_request(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # Missing fields can cause validation errors to include the entire request body.
+                errors = [
+                    {key: value for key, value in error.items() if key != "input"}
+                    for error in exc.errors()
+                ]
+                raise RequestValidationError(errors) from None
+
+        return handle_auth_request
+
+
+router = APIRouter(prefix="/auth", tags=["Authentication"], route_class=AuthRoute)
+
+
+class SignupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    email: EmailStr
+    password: SecretStr = Field(description="12 to 1024 characters")
+
+
+class SignupResponse(BaseModel):
+    user_id: str
+    role: Role
 
 
 class LoginRequest(BaseModel):
@@ -26,17 +66,62 @@ class LoginResponse(BaseModel):
     role: Role
 
 
+@router.post("/signup", response_model=SignupResponse, status_code=status.HTTP_201_CREATED)
+def signup(body: SignupRequest, db: Session = Depends(get_db)):
+    password = body.password.get_secret_value()
+    if not 12 <= len(password) <= 1024:
+        raise HTTPException(status_code=422, detail="Password must contain 12 to 1024 characters.")
+
+    email = body.email.lower()
+    password_hash = hash_password(password)
+
+    # Acquire SQLite's write lock before checking for duplicates. The profile
+    # and login are then created in the same transaction.
+    db.exec(text("BEGIN IMMEDIATE"))
+    if any(existing.strip().lower() == email for existing in db.exec(select(UserTable.email))):
+        raise HTTPException(status_code=409, detail="Unable to create an account with that email.")
+
+    while True:
+        user_id = f"U{secrets.randbelow(10**9):09d}"
+        if db.get(UserTable, user_id) is None:
+            break
+
+    db.add(UserTable(user_id=user_id, name=body.name, email=email))
+    db.flush()
+    db.add(AuthAccountTable(user_id=user_id, password_hash=password_hash, role=Role.USER))
+    db.commit()
+    return SignupResponse(user_id=user_id, role=Role.USER)
+
+
 @router.post("/login", response_model=LoginResponse)
 def login(body: LoginRequest, response: Response, db: Session = Depends(get_db)):
     user_id = body.user_id.strip().upper()
     account = db.get(AuthAccountTable, user_id)
     password_hash = account.password_hash if account else DUMMY_PASSWORD_HASH
-    if not verify_password(body.password, password_hash) or account is None:
-        raise unauthorized()
-    if db.get(UserTable, user_id) is None:
+    if not verify_password(body.password, password_hash) or account is None or not account.is_active:
         raise unauthorized()
 
-    response.headers["Cache-Control"] = "no-store"
-    return LoginResponse(
-        access_token=create_access_token(user_id), user_id=user_id, role=account.role,
+    # Verify the password before taking SQLite's write lock, then recheck the
+    # account so a concurrent reset or disable cannot issue a stale session.
+    db.rollback()
+    db.exec(text("BEGIN IMMEDIATE"))
+    account = db.get(AuthAccountTable, user_id)
+    if (
+        account is None or not account.is_active or account.password_hash != password_hash
+        or db.get(UserTable, user_id) is None
+    ):
+        raise unauthorized()
+
+    result = LoginResponse(
+        access_token=create_access_token(user_id, db), user_id=user_id, role=account.role,
     )
+    db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(actor: CurrentUser, db: Session = Depends(get_db)) -> Response:
+    db.exec(delete(AuthSessionTable).where(AuthSessionTable.session_id == actor.session_id))
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

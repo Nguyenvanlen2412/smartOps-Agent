@@ -9,7 +9,7 @@ shape -- e.g. it caught agent/tools/transaction_tool.py reading fields
 import socket
 import threading
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 import pytest
@@ -93,6 +93,33 @@ def test_cli_order_lookup(live_api_base_url, user_id, expected_output, capsys):
     output = capsys.readouterr().out
     assert f"Signed in as {user_id} (user)." in output
     assert expected_output in output
+
+
+def test_cli_logout_revokes_session_and_clears_conversation(live_api_base_url, capsys):
+    agents = [Mock(), Mock()]
+    sessions = []
+
+    def build_agent(*, api_client, role):
+        sessions.append({"Authorization": api_client.headers["Authorization"]})
+        return agents[len(sessions) - 1]
+
+    with (
+        patch("builtins.input", side_effect=[OWNER_ID, "My order", "logout", OTHER_ID, "My tickets", "quit"]),
+        patch("agent.agent.getpass", return_value=TEST_PASSWORD),
+        patch("agent.agent.SmartOpsAgent", side_effect=build_agent),
+    ):
+        assert run_cli() == 0
+
+    for agent, message in zip(agents, ("My order", "My tickets")):
+        agent.invoke.assert_called_once_with(message)
+        agent.reset_memory.assert_called_once_with()
+
+    output = capsys.readouterr().out
+    assert f"Signed in as {OWNER_ID}" in output and f"Signed in as {OTHER_ID}" in output
+    assert output.count("Signed out.") == 2
+    with httpx.Client(base_url=live_api_base_url, timeout=5) as client:
+        for headers in sessions:
+            assert client.get("/users/me", headers=headers).status_code == 401
 
 
 class TestOrderToolAgainstLiveApi:

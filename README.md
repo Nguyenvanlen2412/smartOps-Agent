@@ -207,7 +207,9 @@ The API will be running at `http://127.0.0.1:8000`. Access the interactive Swagg
 
 ### 7. Run the SmartOps Agent CLI
 
-Provision logins in a terminal on the backend machine. The first example uses an existing seeded customer. The second creates a dedicated staff profile. Both commands prompt for a password.
+For a new customer, use `POST /auth/signup` in Swagger (`/docs`) with `name`, `email`, and a password of at least 12 characters. Save the `user_id` from the `201 Created` response and use it to sign in with that password.
+
+For existing seeded customers and staff, provision logins in a terminal on the backend machine. Both commands prompt for a password.
 
 ```bash
 python -m mock_api.provision_account U00421
@@ -219,6 +221,20 @@ Start the CLI in a separate terminal and enter the user ID and password when pro
 ```bash
 python -m agent.agent
 ```
+
+Type `logout` to end the current session and return to sign-in. `quit` or `exit` signs out and closes the CLI. Signing out clears the current conversation history.
+
+### Manage accounts and sessions
+
+Run these commands in a terminal on the backend machine. Password reset prompts for a new password and confirmation.
+
+```bash
+python -m mock_api.provision_account U00421 --reset-password
+python -m mock_api.provision_account U00421 --disable
+python -m mock_api.provision_account U00421 --enable
+```
+
+Resetting a password or disabling a login revokes every session for that account. Re-enabling an account allows a new sign-in. Existing SQLite databases are upgraded automatically on startup. Sign in again after upgrading from tokens issued before session tracking was added.
 
 ---
 
@@ -260,7 +276,9 @@ Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`.
 
 | Category | Method | Endpoint | Description |
 |---|---|---|---|
+| **Authentication** | `POST` | `/auth/signup` | Create a customer account and get its generated user ID |
 | **Authentication** | `POST` | `/auth/login` | Sign in and get a bearer token |
+| **Authentication** | `POST` | `/auth/logout` | Revoke the session for the supplied bearer token |
 | **Orders** | `GET` | `/orders/{order_id}` | Fetch order details by ID |
 | | `GET` | `/orders/me` | List orders for the signed-in customer |
 | | `GET` | `/orders/user/{user_id}` | List all orders for a specific user |

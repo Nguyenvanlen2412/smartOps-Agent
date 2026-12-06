@@ -105,41 +105,67 @@ class SmartOpsAgent:
         self.memory.clear()
 
 
+def _sign_out(client: httpx.Client) -> None:
+    try:
+        response = client.post("/auth/logout")
+        revoked = response.status_code in {204, 401}
+    except httpx.RequestError:
+        revoked = False
+    finally:
+        client.headers.pop("Authorization", None)
+
+    if revoked:
+        print("Signed out.")
+    else:
+        print("Signed out locally. The SmartOps API could not confirm session revocation.")
+
+
+def _chat_session(client: httpx.Client, session: dict) -> bool:
+    """Run one chat session and return whether to prompt for a new sign-in."""
+    client.headers["Authorization"] = f"Bearer {session['access_token']}"
+    agent = None
+    try:
+        agent = SmartOpsAgent(api_client=client, role=session["role"])
+        print(f"Signed in as {session['user_id']} ({session['role']}). Type logout to switch accounts.")
+        while True:
+            user_input = input("\nYou: ")
+            command = user_input.strip().lower()
+            if command in {"logout", "exit", "quit"}:
+                return command == "logout"
+            print(f"Agent: {agent.invoke(user_input)}")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    finally:
+        if agent is not None:
+            agent.reset_memory()
+        _sign_out(client)
+
+
 def run_cli() -> int:
     with httpx.Client(base_url=api_base_url(), timeout=5) as client:
-        try:
-            user_id = input("SmartOps user ID: ").strip()
-            password = getpass("Password: ")
-            login = client.post("/auth/login", json={"user_id": user_id, "password": password})
-        except (EOFError, KeyboardInterrupt):
-            print("\nSign-in cancelled.")
-            return 1
-        except httpx.RequestError:
-            print("Could not reach the SmartOps API.")
-            return 1
+        while True:
+            try:
+                user_id = input("SmartOps user ID: ").strip()
+                password = getpass("Password: ")
+                login = client.post("/auth/login", json={"user_id": user_id, "password": password})
+            except (EOFError, KeyboardInterrupt):
+                print("\nSign-in cancelled.")
+                return 1
+            except httpx.RequestError:
+                print("Could not reach the SmartOps API.")
+                return 1
 
-        if login.status_code != 200:
-            if login.status_code in (401, 422):
-                print("Sign-in failed. Check your user ID and password.")
-            else:
-                print(f"The SmartOps API could not complete sign-in (HTTP {login.status_code}).")
-            return 1
+            if login.status_code != 200:
+                if login.status_code in (401, 422):
+                    print("Sign-in failed. Check your user ID and password.")
+                else:
+                    print(f"The SmartOps API could not complete sign-in (HTTP {login.status_code}).")
+                return 1
 
-        session = login.json()
-        client.headers["Authorization"] = f"Bearer {session['access_token']}"
-        agent = SmartOpsAgent(api_client=client, role=session["role"])
-        print(f"Signed in as {session['user_id']} ({session['role']}).")
-
-        try:
-            while True:
-                user_input = input("\nYou: ")
-                if user_input.strip().lower() in {"exit", "quit"}:
-                    break
-                print(f"Agent: {agent.invoke(user_input)}")
-        except (EOFError, KeyboardInterrupt):
-            print()
-        print("Exiting the agent. Goodbye!")
-        return 0
+            if not _chat_session(client, login.json()):
+                print("Exiting the agent. Goodbye!")
+                return 0
 
 
 if __name__ == "__main__":

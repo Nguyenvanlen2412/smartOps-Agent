@@ -10,10 +10,11 @@ from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlmodel import Session
+from sqlalchemy import delete
+from sqlmodel import Session, select
 
 from mock_api.database import get_db
-from mock_api.models import AuthAccountTable, Role, UserTable
+from mock_api.models import AuthAccountTable, AuthSessionTable, Role, UserTable
 
 load_dotenv()
 
@@ -29,6 +30,7 @@ class Principal:
     user_id: str
     name: str
     role: Role
+    session_id: str
 
 
 def hash_password(password: str) -> str:
@@ -65,19 +67,26 @@ def _signing_key() -> str:
     return key
 
 
-def create_access_token(user_id: str) -> str:
+def create_access_token(user_id: str, db: Session) -> str:
+    """Sign a token and stage its server-side session in the caller's transaction."""
     now = datetime.now(timezone.utc)
-    return jwt.encode(
+    session_id = secrets.token_urlsafe(32)
+    expires_at = int((now + TOKEN_LIFETIME).timestamp())
+    token = jwt.encode(
         {
             "sub": user_id,
+            "jti": session_id,
             "iss": TOKEN_ISSUER,
             "aud": TOKEN_AUDIENCE,
             "iat": now,
-            "exp": now + TOKEN_LIFETIME,
+            "exp": expires_at,
         },
         _signing_key(),
         algorithm=TOKEN_ALGORITHM,
     )
+    db.exec(delete(AuthSessionTable).where(AuthSessionTable.expires_at <= int(now.timestamp())))
+    db.add(AuthSessionTable(session_id=session_id, user_id=user_id, expires_at=expires_at))
+    return token
 
 
 def get_current_user(
@@ -94,16 +103,26 @@ def get_current_user(
             algorithms=[TOKEN_ALGORITHM],
             issuer=TOKEN_ISSUER,
             audience=TOKEN_AUDIENCE,
-            options={"require": ["sub", "iat", "exp"]},
+            options={"require": ["sub", "jti", "iat", "exp"]},
         )
     except jwt.InvalidTokenError:
         raise unauthorized() from None
 
-    account = db.get(AuthAccountTable, claims["sub"])
-    user = db.get(UserTable, claims["sub"])
-    if account is None or user is None:
+    result = db.exec(
+        select(UserTable, AuthAccountTable.role)
+        .join(AuthAccountTable, AuthAccountTable.user_id == UserTable.user_id)
+        .join(AuthSessionTable, AuthSessionTable.user_id == AuthAccountTable.user_id)
+        .where(
+            UserTable.user_id == claims["sub"],
+            AuthSessionTable.session_id == claims["jti"],
+            AuthSessionTable.expires_at > int(datetime.now(timezone.utc).timestamp()),
+            AuthAccountTable.is_active.is_(True),
+        )
+    ).first()
+    if result is None:
         raise unauthorized()
-    return Principal(user_id=user.user_id, name=user.name, role=account.role)
+    user, role = result
+    return Principal(user_id=user.user_id, name=user.name, role=role, session_id=claims["jti"])
 
 
 CurrentUser = Annotated[Principal, Depends(get_current_user)]
