@@ -3,3 +3,5 @@ smartops_project_plan.md
 .venv/
 __pycache__/
 chroma_db/
+mock_api/smartops.db
+mock_api/smartops.db-*

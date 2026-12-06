@@ -87,7 +87,7 @@ class TestRAGTool:
 
 class TestOrderTool:
 
-    @patch("agent.tools.order_tool.httpx.get")
+    @patch("agent.tools.order_tool.api_request")
     def test_run_success(self, mock_get):
         mock_get.return_value = MagicMock(
             status_code=200,
@@ -103,12 +103,11 @@ class TestOrderTool:
 
         result = check_order_status_tool.invoke({"order_id": "VN1024"})
 
-        mock_get.assert_called_once()
-        assert mock_get.call_args.args[0].endswith("/orders/VN1024")
+        mock_get.assert_called_once_with("GET", "/orders/VN1024")
         assert "Customer: Nguyen Van An" in result
         assert "Status: In Transit" in result
 
-    @patch("agent.tools.order_tool.httpx.get")
+    @patch("agent.tools.order_tool.api_request")
     def test_run_not_found(self, mock_get):
         mock_get.return_value = MagicMock(status_code=404)
 
@@ -116,7 +115,7 @@ class TestOrderTool:
 
         assert "couldn't find any information for Order ID 'VN9999'" in result
 
-    @patch("agent.tools.order_tool.httpx.get")
+    @patch("agent.tools.order_tool.api_request")
     def test_run_exception_handling(self, mock_get):
         mock_get.side_effect = Exception("connection refused")
 
@@ -130,7 +129,7 @@ class TestOrderTool:
 
 class TestExpandedEcomTools:
 
-    @patch("agent.tools.product_tool.httpx.get")
+    @patch("agent.tools.product_tool.api_request")
     def test_search_products_tool(self, mock_get):
         mock_get.return_value = MagicMock(
             status_code=200,
@@ -141,7 +140,7 @@ class TestExpandedEcomTools:
         result = search_products_tool.invoke({"query": "Samsung"})
         assert "Samsung Galaxy A55 5G" in result
 
-    @patch("agent.tools.product_tool.httpx.get")
+    @patch("agent.tools.product_tool.api_request")
     def test_get_product_details_tool(self, mock_get):
         mock_get.return_value = MagicMock(
             status_code=200,
@@ -154,7 +153,7 @@ class TestExpandedEcomTools:
         assert "Product ID: PROD-001" in result
         assert "Stock Available: 15 units" in result
 
-    @patch("agent.tools.user_tool.httpx.get")
+    @patch("agent.tools.user_tool.api_request")
     def test_get_user_summary_tool(self, mock_get):
         mock_get.return_value = MagicMock(
             status_code=200,
@@ -168,7 +167,7 @@ class TestExpandedEcomTools:
         assert "User Profile for Nguyen Van An" in result
         assert "Active Orders (1): VN1024" in result
 
-    @patch("agent.tools.order_tool.httpx.post")
+    @patch("agent.tools.order_tool.api_request")
     def test_cancel_order_tool(self, mock_post):
         mock_post.return_value = MagicMock(
             status_code=200,
@@ -177,7 +176,7 @@ class TestExpandedEcomTools:
         result = cancel_order_tool.invoke({"order_id": "VN1029", "reason": "Test"})
         assert "successfully CANCELLED" in result
 
-    @patch("agent.tools.ticket_tool.httpx.get")
+    @patch("agent.tools.ticket_tool.api_request")
     def test_list_user_tickets_tool(self, mock_get):
         mock_get.return_value = MagicMock(
             status_code=200,
@@ -188,16 +187,17 @@ class TestExpandedEcomTools:
         result = list_user_tickets_tool.invoke({"user_id": "U00654"})
         assert "TKT-0881" in result
 
-    @patch("agent.tools.ticket_tool.httpx.post")
+    @patch("agent.tools.ticket_tool.api_request")
     def test_create_ticket_tool(self, mock_post):
         mock_post.return_value = MagicMock(
             status_code=200,
-            json=lambda: {"ticket_id": "TKT-0999"}
+            json=lambda: {"ticket_id": "TKT-0999", "user_id": "U00421"}
         )
-        result = create_ticket_tool.invoke({"user_id": "U00421", "issue": "Screen flickering"})
+        result = create_ticket_tool.invoke({"issue": "Screen flickering"})
+        mock_post.assert_called_once_with("POST", "/tickets", json={"issue": "Screen flickering"})
         assert "Support ticket TKT-0999 has been created for user U00421." in result
 
-    @patch("agent.tools.ticket_tool.httpx.patch")
+    @patch("agent.tools.ticket_tool.api_request")
     def test_update_ticket_status_tool(self, mock_patch):
         mock_patch.return_value = MagicMock(
             status_code=200,

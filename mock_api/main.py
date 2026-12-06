@@ -6,7 +6,7 @@ from sqlmodel import Session
 
 from mock_api.database import init_db, engine
 from mock_api.seed import seed_initial_data
-from mock_api.routers import emails, tickets, orders, transactions, products, users
+from mock_api.routers import auth_router, emails, tickets, orders, transactions, products, users
 
 
 @asynccontextmanager
@@ -35,6 +35,7 @@ app.add_middleware(
 )
 
 # Register routers
+app.include_router(auth_router.router)
 app.include_router(orders.router)
 app.include_router(tickets.router)
 app.include_router(transactions.router)

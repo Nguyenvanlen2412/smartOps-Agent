@@ -1,16 +1,16 @@
-import httpx
-import os
 from langchain_core.tools import tool
+
+from agent.api_client import api_request
 
 
 @tool
-def get_user_summary_tool(user_id: str) -> str:
-    """Use this tool to retrieve a customer's profile, active order IDs, and open ticket IDs using their user_id (e.g., 'U00421')."""
+def get_user_summary_tool(user_id: str | None = None) -> str:
+    """Get the signed-in customer's profile, active orders, and open tickets. Admins can provide a customer user ID."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.get(f"{base_url}/users/{user_id}/summary", timeout=5)
+        path = f"/users/{user_id}/summary" if user_id else "/users/me/summary"
+        r = api_request("GET", path)
         if r.status_code != 200:
-            return f"User ID '{user_id}' not found."
+            return f"User ID '{user_id}' not found." if user_id else "Could not find your profile."
         data = r.json()
         active_orders = ", ".join(data.get("active_orders", [])) or "None"
         open_tickets = ", ".join(data.get("open_tickets", [])) or "None"

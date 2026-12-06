@@ -5,7 +5,6 @@
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
 [![SQLModel](https://img.shields.io/badge/Database-SQLModel%20%2B%20SQLite-blueviolet.svg)](https://sqlmodel.tiangolo.com/)
 [![ChromaDB](https://img.shields.io/badge/VectorStore-ChromaDB-orange.svg)](https://www.trychroma.com/)
-[![Tests](https://img.shields.io/badge/Tests-47%20Passed-brightgreen.svg)](tests/)
 
 ---
 
@@ -13,7 +12,7 @@
 
 **SmartOps Agent** is an intelligent customer support and operations assistant built for **TechShop Vietnam**, a consumer electronics retailer. It leverages **Retrieval-Augmented Generation (RAG)** and **LangChain tool-calling agents** (powered by **Google Gemini 3.5 Flash**) to automate real customer inquiries — from checking order statuses, modifying delivery addresses, and verifying warranty policies to creating support tickets, dispatching confirmation emails, and looking up transaction details — all through natural conversation in both **Vietnamese** and **English**.
 
-The agent autonomously plans and decides which of its **15 specialized tools** to invoke based on user intent, seamlessly chaining multiple operational steps together in a single conversation turn (e.g., *look up order status → verify return policy → generate support ticket → dispatch email notification*).
+The agent selects from **15 specialized tools** based on the signed-in role and can chain steps in one turn, such as looking up an order, checking return policy, and creating a support ticket.
 
 ---
 
@@ -112,7 +111,7 @@ smartops-agent/
 │   ├── techshop_sample_data.md     # Reference catalog data
 │   └── customer_support_chat_log.md# Historical support conversations
 │
-├── tests/                          # Automated Test Suite (47 tests)
+├── tests/                          # Automated test suite
 │   ├── test_agent.py               # End-to-end agent tool chaining tests
 │   ├── test_tools.py               # Unit tests for all 15 tools
 │   ├── test_ecom_routers.py        # REST API endpoint unit tests
@@ -137,7 +136,7 @@ smartops-agent/
 | **Backend REST API** | FastAPI + Uvicorn | Async REST microservice backend |
 | **Database & ORM** | SQLModel (SQLAlchemy + Pydantic v2) | Relational ORM models with SQLite persistent database (`smartops.db`) |
 | **HTTP Client** | `httpx` | Asynchronous HTTP client for tool API invocations |
-| **Testing** | `pytest` | Suite of 47 unit, integration, and MRR evaluation tests |
+| **Testing** | `pytest` | Unit, integration, authorization, and retrieval evaluation tests |
 | **Runtime** | Python 3.10+ | Core runtime environment |
 
 ---
@@ -186,9 +185,11 @@ GOOGLE_API_KEY=your-google-api-key-here
 API_BASE_URL=http://127.0.0.1:8000
 ```
 
+Generate a signing key with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and add it to the same `.env` as `JWT_SECRET_KEY`. The API uses it to issue 30-minute bearer tokens.
+
 ### 5. Run Document Ingestion (ChromaDB)
 
-Process and embed the knowledge base documents into ChromaDB:
+Index the public FAQ and policy documents in ChromaDB:
 
 ```bash
 python -m ingestion.vectorstore
@@ -206,7 +207,14 @@ The API will be running at `http://127.0.0.1:8000`. Access the interactive Swagg
 
 ### 7. Run the SmartOps Agent CLI
 
-In a separate terminal window:
+Provision logins in a terminal on the backend machine. The first example uses an existing seeded customer. The second creates a dedicated staff profile. Both commands prompt for a password.
+
+```bash
+python -m mock_api.provision_account U00421
+python -m mock_api.provision_account ADMIN001 --role admin --name "TechShop Admin" --email admin@example.test
+```
+
+Start the CLI in a separate terminal and enter the user ID and password when prompted.
 
 ```bash
 python -m agent.agent
@@ -237,44 +245,46 @@ Agent: According to TechShop's policy, refunds for orders paid via VNPay QR are 
        [Source: techshop_refund_policy.md]
 ```
 
-### 🎫 Multi-Step Ticket Creation & Confirmation Email (Chained Actions)
+### 🎫 Customer Support Ticket
 ```text
 You: Tai nghe trong đơn VN1027 của tôi bị hỏng một bên. Hãy hỗ trợ tôi.
 
-Agent: Tôi đã kiểm tra đơn hàng VN1027 (Sony WH-1000XM5) và ghi nhận sản phẩm bị lỗi.
-       1. Đã tạo yêu cầu hỗ trợ kỹ thuật: Ticket TKT-8832 (Độ ưu tiên: High).
-       2. Đã gửi email xác nhận thông tin tới ngoc.linh@yahoo.com.
-       Bộ phận chăm sóc khách hàng sẽ liên hệ với bạn trong vòng 24 giờ làm việc!
+Agent: Tôi đã kiểm tra đơn hàng VN1027 (Sony WH-1000XM5) và tạo yêu cầu hỗ trợ kỹ thuật TKT-8832 cho bạn.
 ```
 
 ---
 
 ## 🔌 API Endpoints Reference
 
-The FastAPI backend provides full CRUD capabilities powered by SQLModel:
+Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`. Send the returned `access_token` in the `Authorization: Bearer <token>` header. Customers access their own records. Admins can read customer records and handle staff-only ticket updates and simulated notifications. Order changes require ownership. The product catalog is public.
 
 | Category | Method | Endpoint | Description |
 |---|---|---|---|
+| **Authentication** | `POST` | `/auth/login` | Sign in and get a bearer token |
 | **Orders** | `GET` | `/orders/{order_id}` | Fetch order details by ID |
+| | `GET` | `/orders/me` | List orders for the signed-in customer |
 | | `GET` | `/orders/user/{user_id}` | List all orders for a specific user |
 | | `POST` | `/orders` | Create a new customer order |
 | | `POST` | `/orders/{order_id}/cancel` | Cancel an eligible order |
 | | `PATCH` | `/orders/{order_id}/address` | Update shipping address |
 | | `POST` | `/orders/{order_id}/return` | Initiate an order return request |
-| **Products** | `GET` | `/products/search?q={query}` | Search product catalog by key terms |
+| **Products** | `GET` | `/products?query={query}` | Search product catalog by key terms |
 | | `GET` | `/products/{product_id}` | Get product specs, price, and stock levels |
 | **Tickets** | `POST` | `/tickets` | Create a support ticket |
+| | `GET` | `/tickets/me` | List tickets for the signed-in customer |
 | | `GET` | `/tickets/user/{user_id}` | List all support tickets for a user |
-| | `PATCH` | `/tickets/{ticket_id}` | Update ticket status and resolution notes |
-| **Users** | `GET` | `/users/{user_id}/summary` | Get user summary profile and metrics |
+| | `GET` | `/tickets/{ticket_id}` | Fetch ticket details |
+| | `PATCH` | `/tickets/{ticket_id}` | Admin update of ticket status, assignment, priority, or resolution |
+| **Users** | `GET` | `/users/me`, `/users/me/summary` | Get the signed-in profile or summary |
+| | `GET` | `/users/{user_id}`, `/users/{user_id}/summary` | Get a customer profile or summary |
 | **Transactions**| `GET` | `/transactions/{txn_id}` | Verify financial transaction status |
-| **Emails** | `POST` | `/emails/notify` | Trigger notification email dispatch |
+| **Emails** | `POST` | `/emails/notify` | Simulate an admin notification to a customer |
 
 ---
 
 ## 🧪 Testing & Quality Assurance
 
-The project features a comprehensive **47-test suite** using `pytest` covering units, API router integration, RAG quality, and agent behavior:
+The pytest suite covers tool behavior, API integration, authorization, retrieval quality, and agent behavior.
 
 ```bash
 # Run all tests

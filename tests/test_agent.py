@@ -19,7 +19,6 @@ from langchain_core.messages import AIMessage
 from agent.agent import SmartOpsAgent
 from agent.tools.order_tool import check_order_status_tool
 from agent.tools.ticket_tool import create_ticket_tool
-from agent.tools.email_tool import send_email_tool
 
 
 class FakeToolCallingChatModel(FakeMessagesListChatModel):
@@ -32,16 +31,16 @@ class FakeToolCallingChatModel(FakeMessagesListChatModel):
         return self
 
 
-def _build_agent_with_responses(responses):
+def _build_agent_with_responses(responses, role="user"):
     fake_llm = FakeToolCallingChatModel(responses=responses)
     with patch("agent.agent.ChatGoogleGenerativeAI", return_value=fake_llm):
-        return SmartOpsAgent()
+        return SmartOpsAgent(role=role)
 
 
 class TestToolRegistration:
 
     def test_all_expected_tools_are_wired(self):
-        agent = _build_agent_with_responses([AIMessage(content="noop")])
+        agent = _build_agent_with_responses([AIMessage(content="noop")], role="admin")
         tool_names = {tool.name for tool in agent.tools}
         assert tool_names == {
             "search_company_policy_and_db",
@@ -60,6 +59,11 @@ class TestToolRegistration:
             "send_email_notification",
             "check_transaction_status",
         }
+
+    def test_customer_has_no_staff_tools(self):
+        agent = _build_agent_with_responses([AIMessage(content="noop")])
+        tool_names = {tool.name for tool in agent.tools}
+        assert not {"update_ticket_status_tool", "send_email_notification"} & tool_names
 
 
 class TestOrderStatusScenario:
@@ -87,11 +91,9 @@ class TestOrderStatusScenario:
         assert result == "Your order VN1024 is currently In Transit."
 
 
-class TestTicketAndEmailScenario:
+class TestTicketScenario:
 
-    def test_reported_issue_chains_order_lookup_ticket_and_email(self):
-        """Mirrors the SYSTEM_PROMPT's documented flow: look up the order for its
-        user_id, create a ticket, then send a confirmation email."""
+    def test_reported_issue_chains_order_lookup_and_ticket_creation(self):
         responses = [
             AIMessage(
                 content="",
@@ -104,24 +106,12 @@ class TestTicketAndEmailScenario:
                 tool_calls=[
                     {
                         "name": "create_ticket",
-                        "args": {"user_id": "U00421", "issue": "Item arrived damaged"},
+                        "args": {"issue": "Item arrived damaged"},
                         "id": "call_2",
                     }
                 ],
             ),
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "send_email_notification",
-                        "args": {
-                            "payload": "user_id=U00421; subject=Ticket created; content=We are on it."
-                        },
-                        "id": "call_3",
-                    }
-                ],
-            ),
-            AIMessage(content="I've created ticket TKT-7788 and emailed you a confirmation."),
+            AIMessage(content="I've created ticket TKT-7788 for your order."),
         ]
         agent = _build_agent_with_responses(responses)
 
@@ -134,15 +124,9 @@ class TestTicketAndEmailScenario:
             patch.object(
                 create_ticket_tool, "_run", return_value="Support ticket TKT-7788 has been created."
             ) as mock_ticket_run,
-            patch.object(
-                send_email_tool, "_run", return_value="Email sent to Nguyen Van An."
-            ) as mock_email_run,
         ):
             result = agent.invoke("My order VN1024 arrived damaged, please help.")
 
         mock_order_run.assert_called_once_with(order_id="VN1024")
-        mock_ticket_run.assert_called_once_with(user_id="U00421", issue="Item arrived damaged")
-        mock_email_run.assert_called_once_with(
-            payload="user_id=U00421; subject=Ticket created; content=We are on it."
-        )
-        assert result == "I've created ticket TKT-7788 and emailed you a confirmation."
+        mock_ticket_run.assert_called_once_with(issue="Item arrived damaged")
+        assert result == "I've created ticket TKT-7788 for your order."

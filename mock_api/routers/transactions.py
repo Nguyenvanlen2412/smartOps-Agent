@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 from sqlmodel import Session, select
+from mock_api.auth import CurrentUser, require_owner
 from mock_api.database import get_db
 from mock_api.models import TransactionTable
 
@@ -25,7 +26,7 @@ router = APIRouter(
 
 
 @router.get("/{txn_id}", response_model=TransactionResponse, summary="Get transaction details")
-def get_transaction(txn_id: str, db: Session = Depends(get_db)):
+def get_transaction(txn_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
     """
     Retrieve payment transaction details by ID.
     Shows payment status, amount, method, and linked order.
@@ -34,9 +35,10 @@ def get_transaction(txn_id: str, db: Session = Depends(get_db)):
     statement = select(TransactionTable).where(TransactionTable.transaction_id == clean_id)
     txn = db.exec(statement).first()
 
+    not_found = f"Transaction '{clean_id}' not found"
     if not txn:
-        print(f"[TRANSACTION LOOKUP FAILED] ID: {clean_id} - Not found")
-        raise HTTPException(status_code=404, detail=f"Transaction '{clean_id}' not found")
+        raise HTTPException(status_code=404, detail=not_found)
+    require_owner(actor, txn.user_id, detail=not_found, allow_admin=True)
 
     print(f"[TRANSACTION RETRIEVED DB] ID: {clean_id} | Status: {txn.status} | Amount: {txn.amount_vnd} VND | Method: {txn.payment_method}")
     return txn.model_dump()

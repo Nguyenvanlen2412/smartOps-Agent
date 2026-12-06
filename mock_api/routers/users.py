@@ -1,6 +1,7 @@
 # mock_api/routers/users.py
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
+from mock_api.auth import CurrentUser, Principal, require_owner
 from mock_api.database import get_db
 from mock_api.models import UserTable, OrderTable, TicketTable
 
@@ -10,32 +11,36 @@ router = APIRouter(
 )
 
 
-@router.get("/{user_id}", summary="Get user profile by user_id")
-def get_user_profile(user_id: str, db: Session = Depends(get_db)):
+def _get_profile(user_id: str, actor: Principal, db: Session) -> UserTable:
     clean_id = user_id.strip().upper()
-    user = db.exec(select(UserTable).where(UserTable.user_id == clean_id)).first()
-
+    not_found = f"User ID '{user_id}' not found."
+    require_owner(actor, clean_id, detail=not_found, allow_admin=True)
+    user = db.get(UserTable, clean_id)
     if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User ID '{user_id}' not found."
-        )
-    return user.model_dump()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found)
+    return user
+
+
+@router.get("/me", summary="Get the signed-in customer profile")
+def get_my_profile(actor: CurrentUser, db: Session = Depends(get_db)):
+    return _get_profile(actor.user_id, actor, db).model_dump()
+
+
+@router.get("/me/summary", summary="Get the signed-in customer summary")
+def get_my_summary(actor: CurrentUser, db: Session = Depends(get_db)):
+    return get_user_summary(actor.user_id, actor, db)
+
+
+@router.get("/{user_id}", summary="Get user profile by user_id")
+def get_user_profile(user_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
+    return _get_profile(user_id, actor, db).model_dump()
 
 
 @router.get("/{user_id}/summary", summary="Get customer summary including active orders and tickets")
-def get_user_summary(user_id: str, db: Session = Depends(get_db)):
-    clean_id = user_id.strip().upper()
-    user = db.exec(select(UserTable).where(UserTable.user_id == clean_id)).first()
-
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User ID '{user_id}' not found."
-        )
-
-    orders = db.exec(select(OrderTable).where(OrderTable.user_id == clean_id)).all()
-    tickets = db.exec(select(TicketTable).where(TicketTable.user_id == clean_id)).all()
+def get_user_summary(user_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
+    user = _get_profile(user_id, actor, db)
+    orders = db.exec(select(OrderTable).where(OrderTable.user_id == user.user_id)).all()
+    tickets = db.exec(select(TicketTable).where(TicketTable.user_id == user.user_id)).all()
 
     active_orders = [o for o in orders if o.status in ["Processing", "In Transit", "Shipped", "Pending Payment", "Delayed"]]
     open_tickets = [t for t in tickets if t.status in ["open", "In Progress"]]

@@ -9,7 +9,7 @@ class ChromaRetriever:
     """Configurable retriever backed by a Chroma vector store."""
 
     DEFAULT_MODEL = "BAAI/bge-large-en-v1.5"
-    DEFAULT_COLLECTION = "my_collection"
+    DEFAULT_COLLECTION = "techshop_public_policy"
     DEFAULT_PERSIST_DIR = "./chroma_db"
     DEFAULT_K = 3
 

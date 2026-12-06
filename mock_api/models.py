@@ -1,4 +1,6 @@
 # mock_api/models.py
+from enum import Enum
+
 from sqlmodel import SQLModel, Field, Relationship
 from typing import Optional, List
 
@@ -9,6 +11,19 @@ class UserTable(SQLModel, table=True):
     user_id: str = Field(primary_key=True)
     name: str
     email: str
+
+
+class Role(str, Enum):
+    USER = "user"
+    ADMIN = "admin"
+
+
+class AuthAccountTable(SQLModel, table=True):
+    __tablename__ = "auth_accounts"
+
+    user_id: str = Field(primary_key=True, foreign_key="users.user_id")
+    password_hash: str
+    role: Role = Field(default=Role.USER)
 
 
 class ProductTable(SQLModel, table=True):

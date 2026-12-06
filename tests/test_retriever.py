@@ -29,6 +29,12 @@ def retriever():
     return create_retriever()
 
 
+def test_retriever_indexes_only_public_policy_documents(retriever):
+    metadata = retriever.vectorstore.get(include=["metadatas"])["metadatas"]
+    sources = {Path(item["source"]).name for item in metadata}
+    assert sources == {"techshop_faq.md", "techshop_refund_policy.md"}
+
+
 def _hit_rank(query: str, expected_keywords: list[str], retriever) -> int | None:
     """Return the 1-based rank of the first retrieved chunk matching a keyword, or None."""
     docs = retriever.invoke(query)
