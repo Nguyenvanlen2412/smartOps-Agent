@@ -1,12 +1,11 @@
-import httpx
-import os
 from langchain_core.tools import StructuredTool
+
+from agent.api_client import api_request
 
 
 def check_transaction_status(transaction_id: str) -> str:
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.get(f"{base_url}/transactions/{transaction_id}", timeout=5)
+        r = api_request("GET", f"/transactions/{transaction_id}")
         if r.status_code != 200:
             return (
                 f"Sorry, I couldn't find any information for Transaction ID "

@@ -1,7 +1,7 @@
-import httpx
-import os
 import re
 from langchain_core.tools import tool
+
+from agent.api_client import api_request
 
 
 def _parse_email_payload(payload: str) -> dict:
@@ -34,11 +34,12 @@ def _parse_email_payload(payload: str) -> dict:
 def send_email_tool(payload: str) -> str:
     """Use this to send a confirmation email to a customer after completing an action like creating a ticket or resolving an order issue. Input must be formatted exactly as: user_id=U00XXX; subject=...; content=..."""
     try:
-        base_url = os.getenv("MOCK_API_BASE_URL", "http://localhost:8000")
         data = _parse_email_payload(payload)
-        r = httpx.post(f"{base_url}/emails/notify", json=data)
+        r = api_request("POST", "/emails/notify", json=data)
         if r.status_code == 404:
             return "Could not send email: user not found."
+        if r.status_code != 200:
+            return f"Could not send email (HTTP {r.status_code})."
         resp = r.json()
         return (
             f"Email sent to {resp['recipient_name']} "

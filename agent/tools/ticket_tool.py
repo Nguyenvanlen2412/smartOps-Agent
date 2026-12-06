@@ -1,19 +1,14 @@
-import httpx
-import os
 from typing import Optional
 from langchain_core.tools import tool
 
+from agent.api_client import api_request
+
 
 @tool("create_ticket")
-def create_ticket_tool(user_id: str, issue: str) -> str:
-    """Use this tool to create a support ticket. Create a support ticket using the customer user_id and issue description."""
+def create_ticket_tool(issue: str) -> str:
+    """Create a support ticket for the signed-in customer using the issue description."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.post(
-            f"{base_url}/tickets",
-            json={"user_id": user_id, "issue": issue},
-            timeout=5,
-        )
+        r = api_request("POST", "/tickets", json={"issue": issue})
         if r.status_code != 200:
             return (
                 f"Failed to create ticket. Status: {r.status_code} "
@@ -23,24 +18,25 @@ def create_ticket_tool(user_id: str, issue: str) -> str:
         ticket_id = data.get("ticket_id")
         if not ticket_id:
             return "Error: No ticket ID in response"
-        return f"Support ticket {ticket_id} has been created for user {user_id}."
+        return f"Support ticket {ticket_id} has been created for user {data['user_id']}."
     except Exception as e:
         return f"Error creating ticket: {str(e)}"
 
 
 @tool
-def list_user_tickets_tool(user_id: str) -> str:
-    """Use this tool to list all support tickets submitted by a customer using their user_id (e.g., 'U00421')."""
+def list_user_tickets_tool(user_id: str | None = None) -> str:
+    """List the signed-in customer's support tickets. Admins can provide a customer user ID."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.get(f"{base_url}/tickets/user/{user_id}", timeout=5)
+        path = f"/tickets/user/{user_id}" if user_id else "/tickets/me"
+        customer = f"User ID '{user_id}'" if user_id else "your account"
+        r = api_request("GET", path)
         if r.status_code != 200:
-            return f"Could not find support tickets for User ID '{user_id}'."
+            return f"Could not find support tickets for {customer}."
         tickets = r.json()
         if not tickets:
-            return f"No support tickets found for User ID '{user_id}'."
+            return f"No support tickets found for {customer}."
 
-        lines = [f"Found {len(tickets)} support ticket(s) for User ID {user_id}:"]
+        lines = [f"Found {len(tickets)} support ticket(s) for {customer}:"]
         for t in tickets:
             lines.append(
                 f"- Ticket ID: {t['ticket_id']} | Status: {t['status']} | Priority: {t.get('priority') or 'Normal'} | "
@@ -55,7 +51,6 @@ def list_user_tickets_tool(user_id: str) -> str:
 def update_ticket_status_tool(ticket_id: str, status: Optional[str] = None, priority: Optional[str] = None, resolution: Optional[str] = None) -> str:
     """Use this tool to update or escalate a support ticket's status, priority level, or resolution notes."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
         payload = {}
         if status:
             payload["status"] = status
@@ -64,7 +59,7 @@ def update_ticket_status_tool(ticket_id: str, status: Optional[str] = None, prio
         if resolution:
             payload["resolution"] = resolution
 
-        r = httpx.patch(f"{base_url}/tickets/{ticket_id}", json=payload, timeout=5)
+        r = api_request("PATCH", f"/tickets/{ticket_id}", json=payload)
         if r.status_code != 200:
             return f"Failed to update Ticket '{ticket_id}': {r.text}"
         data = r.json()

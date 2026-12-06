@@ -5,6 +5,7 @@ from sqlmodel import Session, select
 from typing import Optional, List
 import random
 from datetime import datetime, timedelta
+from mock_api.auth import CurrentUser, Principal, require_owner
 from mock_api.database import get_db
 from mock_api.models import OrderTable, OrderItemTable
 
@@ -16,12 +17,11 @@ class CreateOrderItem(BaseModel):
 
 
 class CreateOrderRequest(BaseModel):
-    user_id: str
-    customer: str
     items: List[CreateOrderItem]
     payment: str
     delivery_address: Optional[str] = None
     note: Optional[str] = None
+    user_id: Optional[str] = None
 
 
 class CancelOrderRequest(BaseModel):
@@ -72,7 +72,10 @@ def format_order(order: OrderTable) -> dict:
 
 
 @router.post("", summary="Create a new customer order (Checkout)")
-def create_order(body: CreateOrderRequest, db: Session = Depends(get_db)):
+def create_order(body: CreateOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)):
+    if body.user_id is not None:
+        require_owner(actor, body.user_id.strip().upper(), detail="Customer not found.")
+
     # Generate unique ID with fallback check
     while True:
         order_id = f"VN{random.randint(1000, 9999)}"
@@ -84,8 +87,8 @@ def create_order(body: CreateOrderRequest, db: Session = Depends(get_db)):
 
     new_order = OrderTable(
         order_id=order_id,
-        customer=body.customer,
-        user_id=body.user_id.strip().upper(),  # Normalized ID
+        customer=actor.name,
+        user_id=actor.user_id,
         status="Processing",
         payment=body.payment,
         order_date=today_str,
@@ -113,33 +116,37 @@ def create_order(body: CreateOrderRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/user/{user_id}", summary="Get all orders for a customer")
-def list_user_orders(user_id: str, db: Session = Depends(get_db)):
+def list_user_orders(user_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
     clean_id = user_id.strip().upper()
+    require_owner(actor, clean_id, detail="Customer not found.", allow_admin=True)
     orders = db.exec(select(OrderTable).where(OrderTable.user_id == clean_id)).all()
     return [format_order(o) for o in orders]
 
 
-@router.get("/{order_id}", summary="Get order details by ID")
-def get_order(order_id: str, db: Session = Depends(get_db)):
-    clean_id = order_id.strip().upper()
-    order = db.exec(select(OrderTable).where(OrderTable.order_id == clean_id)).first()
+@router.get("/me", summary="Get orders for the signed-in customer")
+def list_my_orders(actor: CurrentUser, db: Session = Depends(get_db)):
+    return list_user_orders(actor.user_id, actor, db)
 
+
+def _get_accessible_order(
+    order_id: str, actor: Principal, db: Session, *, allow_admin: bool = False,
+) -> OrderTable:
+    order = db.get(OrderTable, order_id.strip().upper())
+    not_found = f"Order ID '{order_id}' not found in our system."
     if not order:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Order ID '{order_id}' not found in our system."
-        )
+        raise HTTPException(status_code=404, detail=not_found)
+    require_owner(actor, order.user_id, detail=not_found, allow_admin=allow_admin)
+    return order
 
-    return format_order(order)
+
+@router.get("/{order_id}", summary="Get order details by ID")
+def get_order(order_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
+    return format_order(_get_accessible_order(order_id, actor, db, allow_admin=True))
 
 
 @router.post("/{order_id}/cancel", summary="Cancel an existing order")
-def cancel_order(order_id: str, body: CancelOrderRequest, db: Session = Depends(get_db)):
-    clean_id = order_id.strip().upper()
-    order = db.exec(select(OrderTable).where(OrderTable.order_id == clean_id)).first()
-
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Order '{order_id}' not found.")
+def cancel_order(order_id: str, body: CancelOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)):
+    order = _get_accessible_order(order_id, actor, db)
 
     if order.status not in ["Pending Payment", "Processing"]:
         raise HTTPException(
@@ -158,12 +165,8 @@ def cancel_order(order_id: str, body: CancelOrderRequest, db: Session = Depends(
 
 
 @router.patch("/{order_id}/address", summary="Update delivery address for an order")
-def update_delivery_address(order_id: str, body: UpdateAddressRequest, db: Session = Depends(get_db)):
-    clean_id = order_id.strip().upper()
-    order = db.exec(select(OrderTable).where(OrderTable.order_id == clean_id)).first()
-
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Order '{order_id}' not found.")
+def update_delivery_address(order_id: str, body: UpdateAddressRequest, actor: CurrentUser, db: Session = Depends(get_db)):
+    order = _get_accessible_order(order_id, actor, db)
 
     if order.status in ["Delivered", "Cancelled", "Return Requested"]:
         raise HTTPException(
@@ -180,12 +183,8 @@ def update_delivery_address(order_id: str, body: UpdateAddressRequest, db: Sessi
 
 
 @router.post("/{order_id}/return", summary="Submit a return / refund request")
-def request_order_return(order_id: str, body: ReturnOrderRequest, db: Session = Depends(get_db)):
-    clean_id = order_id.strip().upper()
-    order = db.exec(select(OrderTable).where(OrderTable.order_id == clean_id)).first()
-
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Order '{order_id}' not found.")
+def request_order_return(order_id: str, body: ReturnOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)):
+    order = _get_accessible_order(order_id, actor, db)
 
     if order.status not in ["Delivered", "Shipped", "In Transit"]:
         raise HTTPException(

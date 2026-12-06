@@ -1,22 +1,25 @@
 from pathlib import Path
-from chunker import text_splitter
-from loader import load_file
 from langchain_community.vectorstores import Chroma
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from dotenv import load_dotenv
-from langchain_core.documents import Document
-load_dotenv()  # Ensure any necessary environment variables are loaded
+
+from ingestion.chunker import text_splitter
+from ingestion.loader import load_file
+from rag.retriever import ChromaRetriever
+
+load_dotenv()
+
+PUBLIC_DOCUMENTS = ("techshop_faq.md", "techshop_refund_policy.md")
 
 if __name__ == "__main__":
     # Load documents from a file
     folder_path = Path("./data")
-    print(folder_path.exists())
     all_documents = []
 
-    for file in folder_path.glob("*.md"):
-        documents = load_file(str(file))
+    for filename in PUBLIC_DOCUMENTS:
+        documents = load_file(str(folder_path / filename))
         all_documents.extend(documents)
-        print(f"Loaded {len(documents)} documents from {file.name}")
+        print(f"Loaded {len(documents)} documents from {filename}")
     
     # Split the documents into chunks
     all_chunks = []
@@ -38,7 +41,7 @@ if __name__ == "__main__":
             "normalize_embeddings": True,
             "batch_size": 32
         }
-        model_name = "BAAI/bge-large-en-v1.5"
+        model_name = ChromaRetriever.DEFAULT_MODEL
         # Embed the document chunks
         embedding_function = HuggingFaceEmbeddings(
             model_name=model_name,
@@ -47,9 +50,9 @@ if __name__ == "__main__":
             )
         # Create a vector store and add the embedded documents
         vector_store = Chroma(
-            collection_name="my_collection",
+            collection_name=ChromaRetriever.DEFAULT_COLLECTION,
             embedding_function=embedding_function,
-            persist_directory="./chroma_db"
+            persist_directory=ChromaRetriever.DEFAULT_PERSIST_DIR,
             )
-        vector_store.add_documents(all_chunks)
+        vector_store.add_documents(all_chunks, ids=[f"policy-{i}" for i in range(len(all_chunks))])
         print(f"Added {len(all_chunks)} chunks to the vector store.")

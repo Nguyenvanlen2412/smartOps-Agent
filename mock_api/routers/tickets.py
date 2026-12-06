@@ -5,13 +5,14 @@ from sqlmodel import Session, select
 from typing import Optional
 import random
 from datetime import datetime
+from mock_api.auth import CurrentUser, require_admin, require_owner
 from mock_api.database import get_db
 from mock_api.models import TicketTable
 
 
 class TicketRequest(BaseModel):
-    user_id: str
     issue: str
+    user_id: Optional[str] = None
 
 
 class TicketUpdateRequest(BaseModel):
@@ -28,13 +29,16 @@ router = APIRouter(
 
 
 @router.post("", summary="Create a support ticket")
-def create_ticket(body: TicketRequest, db: Session = Depends(get_db)):
+def create_ticket(body: TicketRequest, actor: CurrentUser, db: Session = Depends(get_db)):
+    if body.user_id is not None:
+        require_owner(actor, body.user_id.strip().upper(), detail="Customer not found.")
+
     ticket_id = f"TKT-{random.randint(1000, 9999)}"
     now_iso = datetime.now().isoformat()
 
     ticket_record = TicketTable(
         ticket_id=ticket_id,
-        user_id=body.user_id,
+        user_id=actor.user_id,
         issue=body.issue,
         status="open",
         created=now_iso,
@@ -46,37 +50,46 @@ def create_ticket(body: TicketRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(ticket_record)
 
-    print(f"[TICKET CREATED DB] ID: {ticket_id} | User: {body.user_id} | Issue: {body.issue}")
+    print(f"[TICKET CREATED DB] ID: {ticket_id} | User: {actor.user_id}")
 
     return {
         "ticket_id": ticket_id,
         "status": "created",
-        "user_id": body.user_id
+        "user_id": actor.user_id
     }
 
 
 @router.get("/user/{user_id}", summary="Get all support tickets for a user")
-def list_user_tickets(user_id: str, db: Session = Depends(get_db)):
+def list_user_tickets(user_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
     clean_id = user_id.strip().upper()
+    require_owner(actor, clean_id, detail="Customer not found.", allow_admin=True)
     tickets = db.exec(select(TicketTable).where(TicketTable.user_id == clean_id)).all()
     return [t.model_dump() for t in tickets]
 
 
+@router.get("/me", summary="Get tickets for the signed-in customer")
+def list_my_tickets(actor: CurrentUser, db: Session = Depends(get_db)):
+    return list_user_tickets(actor.user_id, actor, db)
+
+
 @router.get("/{ticket_id}", summary="Get ticket status and details")
-def get_ticket(ticket_id: str, db: Session = Depends(get_db)):
+def get_ticket(ticket_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
     clean_id = ticket_id.strip().upper()
     statement = select(TicketTable).where(TicketTable.ticket_id == clean_id)
     ticket = db.exec(statement).first()
 
+    not_found = f"Ticket ID '{ticket_id}' not found."
     if not ticket:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Ticket ID '{ticket_id}' not found."
-        )
+        raise HTTPException(status_code=404, detail=not_found)
+    require_owner(actor, ticket.user_id, detail=not_found, allow_admin=True)
     return ticket.model_dump()
 
 
-@router.patch("/{ticket_id}", summary="Update ticket status, assignment, or resolution")
+@router.patch(
+    "/{ticket_id}",
+    summary="Update ticket status, assignment, or resolution",
+    dependencies=[Depends(require_admin)],
+)
 def update_ticket(ticket_id: str, body: TicketUpdateRequest, db: Session = Depends(get_db)):
     clean_id = ticket_id.strip().upper()
     statement = select(TicketTable).where(TicketTable.ticket_id == clean_id)

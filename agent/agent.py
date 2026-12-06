@@ -1,3 +1,6 @@
+from getpass import getpass
+
+import httpx
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_classic.agents import AgentExecutor, create_tool_calling_agent
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -6,6 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from agent.api_client import api_base_url, use_api_client
 from agent.prompt import SYSTEM_PROMPT
 from agent.tools.rag_tool import rag_tool
 from agent.tools.order_tool import (
@@ -33,9 +37,13 @@ class SmartOpsAgent:
     DEFAULT_MODEL = "gemini-3.5-flash-lite"
     DEFAULT_TEMPERATURE = 0.2
 
-    def __init__(self, model: str = None, temperature: float = None):
+    def __init__(
+        self, model: str = None, temperature: float = None,
+        *, api_client: httpx.Client | None = None, role: str = "user",
+    ):
         self.model = model or self.DEFAULT_MODEL
         self.temperature = temperature or self.DEFAULT_TEMPERATURE
+        self._api_client = api_client
         self.tools = [
             rag_tool,
             check_order_status_tool,
@@ -49,10 +57,10 @@ class SmartOpsAgent:
             get_user_summary_tool,
             create_ticket_tool,
             list_user_tickets_tool,
-            update_ticket_status_tool,
-            send_email_tool,
             check_transaction_status_tool,
         ]
+        if role == "admin":
+            self.tools.extend([update_ticket_status_tool, send_email_tool])
         self.memory = ConversationBufferMemory(
             memory_key="chat_history", return_messages=True, output_key="output"
         )
@@ -77,7 +85,8 @@ class SmartOpsAgent:
 
     def invoke(self, user_input: str) -> str:
         """Send a message to the agent and return the output string."""
-        response = self._executor.invoke({"input": user_input})
+        with use_api_client(self._api_client):
+            response = self._executor.invoke({"input": user_input})
         output = response.get("output", "")
         if isinstance(output, list):
             texts = []
@@ -96,14 +105,68 @@ class SmartOpsAgent:
         self.memory.clear()
 
 
-if __name__ == "__main__":
-    agent = SmartOpsAgent()
-    print(f"SmartOpsAgent initialized with {len(agent.tools)} tools.")
-    while True:
-        user_input = input("\nYou: ")
-        if user_input.lower() in ["exit", "quit"]:
-            print("Exiting the agent. Goodbye!")
-            break
+def _sign_out(client: httpx.Client) -> None:
+    try:
+        response = client.post("/auth/logout")
+        revoked = response.status_code in {204, 401}
+    except httpx.RequestError:
+        revoked = False
+    finally:
+        client.headers.pop("Authorization", None)
 
-        response = agent.invoke(user_input)
-        print(f"Agent: {response}")
+    if revoked:
+        print("Signed out.")
+    else:
+        print("Signed out locally. The SmartOps API could not confirm session revocation.")
+
+
+def _chat_session(client: httpx.Client, session: dict) -> bool:
+    """Run one chat session and return whether to prompt for a new sign-in."""
+    client.headers["Authorization"] = f"Bearer {session['access_token']}"
+    agent = None
+    try:
+        agent = SmartOpsAgent(api_client=client, role=session["role"])
+        print(f"Signed in as {session['user_id']} ({session['role']}). Type logout to switch accounts.")
+        while True:
+            user_input = input("\nYou: ")
+            command = user_input.strip().lower()
+            if command in {"logout", "exit", "quit"}:
+                return command == "logout"
+            print(f"Agent: {agent.invoke(user_input)}")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    finally:
+        if agent is not None:
+            agent.reset_memory()
+        _sign_out(client)
+
+
+def run_cli() -> int:
+    with httpx.Client(base_url=api_base_url(), timeout=5) as client:
+        while True:
+            try:
+                user_id = input("SmartOps user ID: ").strip()
+                password = getpass("Password: ")
+                login = client.post("/auth/login", json={"user_id": user_id, "password": password})
+            except (EOFError, KeyboardInterrupt):
+                print("\nSign-in cancelled.")
+                return 1
+            except httpx.RequestError:
+                print("Could not reach the SmartOps API.")
+                return 1
+
+            if login.status_code != 200:
+                if login.status_code in (401, 422):
+                    print("Sign-in failed. Check your user ID and password.")
+                else:
+                    print(f"The SmartOps API could not complete sign-in (HTTP {login.status_code}).")
+                return 1
+
+            if not _chat_session(client, login.json()):
+                print("Exiting the agent. Goodbye!")
+                return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_cli())

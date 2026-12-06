@@ -1,4 +1,7 @@
 # mock_api/models.py
+from enum import Enum
+
+from sqlalchemy import true
 from sqlmodel import SQLModel, Field, Relationship
 from typing import Optional, List
 
@@ -9,6 +12,28 @@ class UserTable(SQLModel, table=True):
     user_id: str = Field(primary_key=True)
     name: str
     email: str
+
+
+class Role(str, Enum):
+    USER = "user"
+    ADMIN = "admin"
+
+
+class AuthAccountTable(SQLModel, table=True):
+    __tablename__ = "auth_accounts"
+
+    user_id: str = Field(primary_key=True, foreign_key="users.user_id")
+    password_hash: str
+    role: Role = Field(default=Role.USER)
+    is_active: bool = Field(default=True, sa_column_kwargs={"server_default": true()})
+
+
+class AuthSessionTable(SQLModel, table=True):
+    __tablename__ = "auth_sessions"
+
+    session_id: str = Field(primary_key=True)
+    user_id: str = Field(foreign_key="auth_accounts.user_id", index=True)
+    expires_at: int = Field(index=True)
 
 
 class ProductTable(SQLModel, table=True):

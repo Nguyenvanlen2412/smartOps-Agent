@@ -1,21 +1,20 @@
-import httpx
-import os
 from typing import Optional
 from langchain_core.tools import tool
+
+from agent.api_client import api_request
 
 
 @tool
 def search_products_tool(query: Optional[str] = None, category: Optional[str] = None) -> str:
     """Use this tool to search or list products in the TechShop catalog. Call with no arguments (query=None, category=None) to retrieve all available products. Optionally specify 'query' (keyword/name) or 'category' to filter."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
         params = {}
         if query:
             params["query"] = query
         if category:
             params["category"] = category
 
-        r = httpx.get(f"{base_url}/products", params=params, timeout=5)
+        r = api_request("GET", "/products", params=params)
         if r.status_code != 200:
             return "Could not search products at this time."
         products = r.json()
@@ -38,8 +37,7 @@ def search_products_tool(query: Optional[str] = None, category: Optional[str] = 
 def get_product_details_tool(product_id: str) -> str:
     """Use this tool to get full specifications, description, and stock details for a specific product ID (e.g., 'PROD-001')."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.get(f"{base_url}/products/{product_id}", timeout=5)
+        r = api_request("GET", f"/products/{product_id}")
         if r.status_code != 200:
             return f"Product ID '{product_id}' not found."
         p = r.json()

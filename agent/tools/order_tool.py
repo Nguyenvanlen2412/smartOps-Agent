@@ -1,16 +1,13 @@
-import httpx
-import os
-from typing import Optional, List
-from langchain_core.tools import BaseTool, tool
-from pydantic import BaseModel, Field
+from langchain_core.tools import tool
+
+from agent.api_client import api_request
 
 
 @tool("check_order_status")
 def check_order_status_tool(order_id: str) -> str:
     """Use this tool to check the status of an order. The input should be the order ID (e.g., 'VN1024')."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.get(f"{base_url}/orders/{order_id}", timeout=5)
+        r = api_request("GET", f"/orders/{order_id}")
         if r.status_code != 200:
             return (
                 f"Sorry, I couldn't find any information for Order ID '{order_id}'. "
@@ -34,18 +31,19 @@ def check_order_status_tool(order_id: str) -> str:
 
 
 @tool
-def list_user_orders_tool(user_id: str) -> str:
-    """Use this tool to list all orders for a customer using their user_id (e.g., 'U00421')."""
+def list_user_orders_tool(user_id: str | None = None) -> str:
+    """List the signed-in customer's orders. Admins can provide a customer user ID."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.get(f"{base_url}/orders/user/{user_id}", timeout=5)
+        path = f"/orders/user/{user_id}" if user_id else "/orders/me"
+        customer = f"User ID '{user_id}'" if user_id else "your account"
+        r = api_request("GET", path)
         if r.status_code != 200:
-            return f"Could not find orders for User ID '{user_id}'."
+            return f"Could not find orders for {customer}."
         orders = r.json()
         if not orders:
-            return f"No orders found for User ID '{user_id}'."
+            return f"No orders found for {customer}."
 
-        lines = [f"Found {len(orders)} order(s) for User ID {user_id}:"]
+        lines = [f"Found {len(orders)} order(s) for {customer}:"]
         for o in orders:
             items_summary = ", ".join([f"{i['name']} (x{i['quantity']})" for i in o.get('items', [])])
             lines.append(
@@ -60,8 +58,7 @@ def list_user_orders_tool(user_id: str) -> str:
 def cancel_order_tool(order_id: str, reason: str = "Customer requested cancellation") -> str:
     """Use this tool to cancel an order by order_id (e.g., 'VN1029'). Only orders in 'Pending Payment' or 'Processing' status can be cancelled."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.post(f"{base_url}/orders/{order_id}/cancel", json={"reason": reason}, timeout=5)
+        r = api_request("POST", f"/orders/{order_id}/cancel", json={"reason": reason})
         if r.status_code != 200:
             err = r.json().get("detail", r.text)
             return f"Failed to cancel Order '{order_id}': {err}"
@@ -75,8 +72,7 @@ def cancel_order_tool(order_id: str, reason: str = "Customer requested cancellat
 def update_delivery_address_tool(order_id: str, new_address: str) -> str:
     """Use this tool to update the delivery address of an existing order before it ships."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.patch(f"{base_url}/orders/{order_id}/address", json={"new_address": new_address}, timeout=5)
+        r = api_request("PATCH", f"/orders/{order_id}/address", json={"new_address": new_address})
         if r.status_code != 200:
             err = r.json().get("detail", r.text)
             return f"Failed to update address for Order '{order_id}': {err}"
@@ -90,11 +86,9 @@ def update_delivery_address_tool(order_id: str, new_address: str) -> str:
 def request_order_return_tool(order_id: str, reason: str, refund_method: str = "Original payment method") -> str:
     """Use this tool to submit a return or refund request for a delivered or shipped order."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
-        r = httpx.post(
-            f"{base_url}/orders/{order_id}/return",
+        r = api_request(
+            "POST", f"/orders/{order_id}/return",
             json={"reason": reason, "refund_method": refund_method},
-            timeout=5
         )
         if r.status_code != 200:
             err = r.json().get("detail", r.text)
@@ -111,18 +105,18 @@ def request_order_return_tool(order_id: str, reason: str, refund_method: str = "
 
 
 @tool
-def create_order_tool(user_id: str, customer_name: str, item_name: str, item_price_vnd: int, delivery_address: str, quantity: int = 1, payment: str = "VNPay QR") -> str:
-    """Use this tool to place a new customer order (Checkout)."""
+def create_order_tool(
+    item_name: str, item_price_vnd: int, delivery_address: str,
+    quantity: int = 1, payment: str = "VNPay QR",
+) -> str:
+    """Place a new order for the signed-in customer."""
     try:
-        base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
         payload = {
-            "user_id": user_id,
-            "customer": customer_name,
             "items": [{"name": item_name, "quantity": quantity, "price_vnd": item_price_vnd}],
             "payment": payment,
             "delivery_address": delivery_address
         }
-        r = httpx.post(f"{base_url}/orders", json=payload, timeout=5)
+        r = api_request("POST", "/orders", json=payload)
         if r.status_code != 200:
             return f"Failed to create order: {r.text}"
         data = r.json()
