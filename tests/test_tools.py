@@ -133,12 +133,33 @@ class TestExpandedEcomTools:
     def test_search_products_tool(self, mock_get):
         mock_get.return_value = MagicMock(
             status_code=200,
+            headers={},
             json=lambda: [
                 {"product_id": "PROD-001", "name": "Samsung Galaxy A55 5G", "category": "Mobile Phones", "price_vnd": 9490000, "stock_quantity": 15, "warranty_months": 12}
             ]
         )
         result = search_products_tool.invoke({"query": "Samsung"})
+        mock_get.assert_called_once_with("GET", "/products", params={"query": "Samsung"})
         assert "Samsung Galaxy A55 5G" in result
+
+    @patch("agent.tools.product_tool.api_request")
+    def test_search_products_forwards_filters_and_pagination(self, mock_get):
+        mock_get.return_value = MagicMock(
+            status_code=200,
+            headers={"X-Total-Count": "3"},
+            json=lambda: [
+                {"product_id": "PROD-008", "name": "Demo Laptop", "category": "Laptops", "price_vnd": 17_000_000,
+                 "stock_quantity": 0, "warranty_months": 12},
+            ],
+        )
+        filters = {
+            "category": "Laptops", "min_price": 0, "max_price": 20_000_000, "in_stock": False,
+            "sort": "price_asc", "limit": 1, "offset": 0,
+        }
+        result = search_products_tool.invoke(filters)
+        mock_get.assert_called_once_with("GET", "/products", params=filters)
+        assert "Showing 1 of 3 matching product(s)" in result
+        assert "Demo Laptop" in result
 
     @patch("agent.tools.product_tool.api_request")
     def test_get_product_details_tool(self, mock_get):

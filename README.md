@@ -286,7 +286,8 @@ Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`.
 | | `POST` | `/orders/{order_id}/cancel` | Cancel an eligible order |
 | | `PATCH` | `/orders/{order_id}/address` | Update shipping address |
 | | `POST` | `/orders/{order_id}/return` | Initiate an order return request |
-| **Products** | `GET` | `/products?query={query}` | Search product catalog by key terms |
+| **Products** | `GET` | `/products` | Search, filter, sort, and page through the product catalog |
+| | `GET` | `/products/categories` | List the available product categories |
 | | `GET` | `/products/{product_id}` | Get product specs, price, and stock levels |
 | **Tickets** | `POST` | `/tickets` | Create a support ticket |
 | | `GET` | `/tickets/me` | List tickets for the signed-in customer |
@@ -297,6 +298,16 @@ Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`.
 | | `GET` | `/users/{user_id}`, `/users/{user_id}/summary` | Get a customer profile or summary |
 | **Transactions**| `GET` | `/transactions/{txn_id}` | Verify financial transaction status |
 | **Emails** | `POST` | `/emails/notify` | Simulate an admin notification to a customer |
+
+### Catalog filters
+
+```http
+GET /products?category=Laptops&max_price=20000000&in_stock=true&sort=price_asc&limit=20&offset=0
+```
+
+Combine `query`, `category`, inclusive `min_price` and `max_price` in VND, and `in_stock` to narrow the results. `in_stock=true` matches available items and `in_stock=false` matches out-of-stock items. Omit it to include both. Set `sort` to `price_asc` or `price_desc`. Products with equal prices are ordered by product ID.
+
+Use `limit` from 1 to 100 and `offset` to page through results. The body is an array of products, and `X-Total-Count` gives the number of matches before pagination. Omitting both pagination parameters returns every match. `GET /products/categories` returns an alphabetically sorted array of category names.
 
 ---
 

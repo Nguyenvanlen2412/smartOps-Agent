@@ -1,28 +1,53 @@
-from typing import Optional
+from typing import Literal
 from langchain_core.tools import tool
 
 from agent.api_client import api_request
 
 
 @tool
-def search_products_tool(query: Optional[str] = None, category: Optional[str] = None) -> str:
-    """Use this tool to search or list products in the TechShop catalog. Call with no arguments (query=None, category=None) to retrieve all available products. Optionally specify 'query' (keyword/name) or 'category' to filter."""
-    try:
-        params = {}
-        if query:
-            params["query"] = query
-        if category:
-            params["category"] = category
+def search_products_tool(
+    query: str | None = None,
+    category: str | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
+    in_stock: bool | None = None,
+    sort: Literal["price_asc", "price_desc"] | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
+) -> str:
+    """Search the TechShop catalog by keyword, category, and inclusive price bounds in VND.
 
-        r = api_request("GET", "/products", params=params)
+    Set in_stock to true for available products, false for out-of-stock products,
+    or omit it for all products. Sort by price_asc or price_desc. Set limit (1 to
+    100) and offset to page through results, or omit both to see all matches.
+    """
+    try:
+        params = {
+            "query": query,
+            "category": category,
+            "min_price": min_price,
+            "max_price": max_price,
+            "in_stock": in_stock,
+            "sort": sort,
+            "limit": limit,
+            "offset": offset,
+        }
+
+        r = api_request("GET", "/products", params={key: value for key, value in params.items() if value is not None})
         if r.status_code != 200:
             return "Could not search products at this time."
         products = r.json()
+        total = r.headers.get("X-Total-Count", str(len(products)))
         if not products:
+            if offset and total != "0":
+                return f"No products at offset {offset}. {total} products match the filters."
             filter_desc = f" matching '{query or category}'" if (query or category) else ""
             return f"No products found{filter_desc}."
 
-        lines = [f"Found {len(products)} matching product(s):"]
+        if total == str(len(products)):
+            lines = [f"Found {total} matching product(s):"]
+        else:
+            lines = [f"Showing {len(products)} of {total} matching product(s) at offset {offset or 0}:"]
         for p in products:
             lines.append(
                 f"- Product ID: {p['product_id']} | Name: {p['name']} | Category: {p['category']} | "
