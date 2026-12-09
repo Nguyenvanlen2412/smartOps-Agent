@@ -240,6 +240,27 @@ Resetting a password or disabling a login revokes every session for that account
 
 ---
 
+## TechShop storefront
+
+Start the FastAPI backend as shown above. In another terminal, use Node.js 22.12 or newer to start the React and TypeScript storefront.
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. The storefront calls FastAPI at `http://127.0.0.1:8000` through the `/api` proxy. Set `TECHSHOP_API_TARGET` in `frontend/.env.local` to point the local proxy elsewhere. The catalog, accounts, mock checkout, and orders use the existing API. The cart is kept in the browser tab. Checkout accepts a delivery address and creates a test order with cash on delivery.
+
+Run `npm run build` from `frontend/` to type-check and build the storefront. For static hosting, route `/api` to FastAPI or set `VITE_API_BASE_URL` at build time, and configure the host to serve `index.html` for storefront routes.
+
+### Storefront artwork
+
+The WebP assets in `frontend/public/media/` were made with the built-in image generator. The product images are illustrations.
+
+- **Banner prompt**. Create a 3:2 Vietnamese electronics storefront hero with an open silver laptop displaying abstract electric-blue fabric, a graphite phone, and graphite headphones on low midnight-blue plinths. Group the devices toward the right, leave dark space at the left, and use cobalt rim lighting. Omit people, text, logos, and retail badges.
+- **Product image prompt**. Create a 4-column by 2-row sheet of isolated photoreal product illustrations on pale cool gray. The first row contains a light-blue phone, a graphite mouse, an open silver laptop, and black headphones. The second row contains a black fitness band, a charcoal gaming laptop, a dark compact keyboard, and a lavender tablet. Leave padding around each product and omit props, labels, and dividers.
+
 ## 💬 Usage Examples
 
 ### 📦 Order Tracking & Management
