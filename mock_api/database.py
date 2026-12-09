@@ -3,7 +3,7 @@ import os
 from sqlalchemy import inspect
 from sqlmodel import SQLModel, create_engine, Session
 
-from mock_api.models import AuthAccountTable
+from mock_api.models import AuthAccountTable, OrderItemTable
 
 # Set SQLite database file path in mock_api directory
 base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -15,14 +15,20 @@ engine = create_engine(sqlite_url, echo=False, connect_args=connect_args)
 
 
 def init_db():
-    """Create tables and upgrade existing SQLite auth accounts."""
+    """Create tables and apply additive upgrades to existing SQLite databases."""
     with engine.begin() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
         SQLModel.metadata.create_all(connection)
-        columns = inspect(connection).get_columns(AuthAccountTable.__tablename__)
+        schema = inspect(connection)
+        columns = schema.get_columns(AuthAccountTable.__tablename__)
         if not any(column["name"] == "is_active" for column in columns):
             connection.exec_driver_sql(
                 "ALTER TABLE auth_accounts ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"
+            )
+        item_columns = schema.get_columns(OrderItemTable.__tablename__)
+        if not any(column["name"] == "product_id" for column in item_columns):
+            connection.exec_driver_sql(
+                "ALTER TABLE order_items ADD COLUMN product_id VARCHAR REFERENCES products (product_id)"
             )
 
 

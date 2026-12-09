@@ -122,6 +122,40 @@ def test_cli_logout_revokes_session_and_clears_conversation(live_api_base_url, c
             assert client.get("/users/me", headers=headers).status_code == 401
 
 
+@pytest.mark.parametrize(("approval", "expected_status"), [("n", "Processing"), ("y", "Cancelled")])
+def test_cli_order_change_waits_for_explicit_confirmation(live_api_base_url, capsys, approval, expected_status):
+    model = OrderLookupModel(responses=[
+        AIMessage(content="", tool_calls=[{
+            "name": "cancel_order_tool", "args": {"order_id": "VN1029"}, "id": "cancel_preview",
+        }]),
+        AIMessage(content=""),
+    ])
+
+    with httpx.Client(base_url=live_api_base_url, timeout=5) as client:
+        headers = sign_in(client, "U01245")
+        inputs = iter(["U01245", "Cancel VN1029", approval, "quit"])
+
+        def read_input(prompt):
+            if prompt.startswith("Apply this order change?"):
+                assert client.get("/orders/VN1029", headers=headers).json()["status"] == "Processing"
+            return next(inputs)
+
+        with (
+            patch("builtins.input", side_effect=read_input),
+            patch("agent.agent.getpass", return_value=TEST_PASSWORD),
+            patch("agent.agent.ChatGoogleGenerativeAI", return_value=model),
+        ):
+            assert run_cli() == 0
+
+        assert client.get("/orders/VN1029", headers=headers).json()["status"] == expected_status
+
+    output = capsys.readouterr().out
+    assert "Order change preview" in output
+    assert "confirmation_token" not in output
+    expected_message = "Order change applied for VN1029" if approval == "y" else "Order change declined."
+    assert expected_message in output
+
+
 class TestOrderToolAgainstLiveApi:
 
     def test_known_order(self, signed_in_tool_client):

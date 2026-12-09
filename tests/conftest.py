@@ -50,3 +50,11 @@ def sign_in(client, user_id):
     response = client.post("/auth/login", json={"user_id": user_id, "password": TEST_PASSWORD})
     assert response.status_code == 200
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def confirm_order_preview(client, headers, preview):
+    return client.post(
+        f"/order-actions/{preview['action_id']}/confirm",
+        headers=headers,
+        json={"confirmation_token": preview["confirmation_token"]},
+    )

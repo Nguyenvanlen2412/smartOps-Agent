@@ -38,6 +38,7 @@ app.add_middleware(
 # Register routers
 app.include_router(auth_router.router)
 app.include_router(orders.router)
+app.include_router(orders.actions_router)
 app.include_router(tickets.router)
 app.include_router(transactions.router)
 app.include_router(emails.router)
