@@ -1,23 +1,33 @@
-# mock_api/routers/orders.py
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
-from sqlmodel import Session, select
-from typing import Optional, List
+import hashlib
+import json
 import random
+import secrets
+import time
+from collections import Counter
 from datetime import datetime, timedelta
-from mock_api.auth import CurrentUser, Principal, require_owner
+from typing import Annotated, Literal, Optional, List
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
+from sqlalchemy import delete, text
+from sqlmodel import Session, select
+
+from mock_api.auth import CurrentUser, Principal, require_owner, unauthorized
 from mock_api.database import get_db
-from mock_api.models import OrderTable, OrderItemTable
+from mock_api.models import AuthSessionTable, OrderActionTable, OrderTable, OrderItemTable, ProductTable
 
 
 class CreateOrderItem(BaseModel):
-    name: str
-    quantity: int
-    price_vnd: int
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1)]
+    quantity: int = Field(gt=0, strict=True)
 
 
 class CreateOrderRequest(BaseModel):
-    items: List[CreateOrderItem]
+    model_config = ConfigDict(extra="forbid")
+
+    items: List[CreateOrderItem] = Field(min_length=1)
     payment: str
     delivery_address: Optional[str] = None
     note: Optional[str] = None
@@ -37,10 +47,56 @@ class ReturnOrderRequest(BaseModel):
     refund_method: Optional[str] = "Original payment method"
 
 
+class CreateOrderAction(CreateOrderRequest):
+    action: Literal["create"] = "create"
+
+
+class CancelOrderAction(CancelOrderRequest):
+    action: Literal["cancel"] = "cancel"
+    order_id: str
+
+
+class UpdateAddressAction(UpdateAddressRequest):
+    action: Literal["update_address"] = "update_address"
+    order_id: str
+
+
+class ReturnOrderAction(ReturnOrderRequest):
+    action: Literal["return"] = "return"
+    order_id: str
+
+
+OrderAction = CreateOrderAction | CancelOrderAction | UpdateAddressAction | ReturnOrderAction
+
+
+class OrderActionRequest(RootModel[Annotated[OrderAction, Field(discriminator="action")]]):
+    pass
+
+
+class OrderActionPreview(BaseModel):
+    action_id: str
+    confirmation_token: str
+    expires_at: int
+    change: dict
+
+
+class ConfirmOrderAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation_token: str = Field(min_length=1, max_length=128)
+
+
+def _prevent_caching(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+private_response = Depends(_prevent_caching)
 router = APIRouter(
     prefix="/orders",
     tags=["Orders"]
 )
+actions_router = APIRouter(prefix="/order-actions", tags=["Order actions"], dependencies=[private_response])
+PREVIEW_LIFETIME_SECONDS = 300
 
 
 def format_order(order: OrderTable) -> dict:
@@ -64,18 +120,44 @@ def format_order(order: OrderTable) -> dict:
         "estimated_refund_date": order.estimated_refund_date,
         "cancellation_reason": order.cancellation_reason,
         "refund_status": order.refund_status,
+        "total_vnd": sum(item.quantity * item.price_vnd for item in order.items),
         "items": [
-            {"name": item.name, "quantity": item.quantity, "price_vnd": item.price_vnd}
+            {"product_id": item.product_id, "name": item.name, "quantity": item.quantity, "price_vnd": item.price_vnd}
             for item in order.items
         ]
     }
 
 
-@router.post("", summary="Create a new customer order (Checkout)")
-def create_order(body: CreateOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)):
-    if body.user_id is not None:
-        require_owner(actor, body.user_id.strip().upper(), detail="Customer not found.")
+def _checkout_products(items: list[CreateOrderItem], db: Session) -> list[tuple[ProductTable, int]]:
+    quantities: Counter[str] = Counter()
+    for item in items:
+        quantities[item.product_id] += item.quantity
 
+    products = []
+    for product_id, quantity in quantities.items():
+        product = db.get(ProductTable, product_id)
+        if product is None:
+            raise HTTPException(status_code=404, detail=f"Product '{product_id}' not found.")
+        if product.stock_quantity < quantity:
+            raise HTTPException(
+                status_code=409, detail=f"Insufficient stock for '{product.name}'. Available: {product.stock_quantity}.",
+            )
+        if product.price_vnd < 0:
+            raise HTTPException(status_code=409, detail=f"Product '{product.name}' has an invalid catalog price.")
+        products.append((product, quantity))
+    return products
+
+
+def _checkout_lines(products: list[tuple[ProductTable, int]]) -> list[dict]:
+    return [
+        {"product_id": product.product_id, "name": product.name, "quantity": quantity, "price_vnd": product.price_vnd}
+        for product, quantity in products
+    ]
+
+
+def _create_order(
+    body: CreateOrderRequest, actor: Principal, db: Session, products: list[tuple[ProductTable, int]],
+) -> OrderTable:
     # Generate unique ID with fallback check
     while True:
         order_id = f"VN{random.randint(1000, 9999)}"
@@ -100,19 +182,17 @@ def create_order(body: CreateOrderRequest, actor: CurrentUser, db: Session = Dep
     )
     db.add(new_order)
 
-    for item in body.items:
-        db_item = OrderItemTable(
+    for product, quantity in products:
+        product.stock_quantity -= quantity
+        db.add(OrderItemTable(
             order_id=order_id,
-            name=item.name,
-            quantity=item.quantity,
-            price_vnd=item.price_vnd
-        )
-        db.add(db_item)
-        
-    db.commit()  # Single atomic transaction
-    db.refresh(new_order)
+            product_id=product.product_id,
+            name=product.name,
+            quantity=quantity,
+            price_vnd=product.price_vnd,
+        ))
 
-    return format_order(new_order)
+    return new_order
 
 
 @router.get("/user/{user_id}", summary="Get all orders for a customer")
@@ -144,62 +224,162 @@ def get_order(order_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
     return format_order(_get_accessible_order(order_id, actor, db, allow_admin=True))
 
 
-@router.post("/{order_id}/cancel", summary="Cancel an existing order")
-def cancel_order(order_id: str, body: CancelOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)):
-    order = _get_accessible_order(order_id, actor, db)
+def _validate_action(
+    action: OrderAction, actor: Principal, db: Session, preview: OrderActionTable | None = None,
+) -> OrderTable | None:
+    if isinstance(action, CreateOrderAction):
+        if action.user_id is not None:
+            require_owner(actor, action.user_id.strip().upper(), detail="Customer not found.")
+        return None
 
-    if order.status not in ["Pending Payment", "Processing"]:
+    order = _get_accessible_order(action.order_id, actor, db)
+    if preview is not None and (
+        order.status != preview.expected_status
+        or (isinstance(action, UpdateAddressAction) and order.delivery_address != preview.expected_address)
+    ):
+        raise HTTPException(status_code=409, detail="The order changed. Prepare a new preview.")
+    if isinstance(action, CancelOrderAction) and order.status not in {"Pending Payment", "Processing"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Order '{order_id}' cannot be cancelled as its current status is '{order.status}'."
+            detail=f"Order '{order.order_id}' cannot be cancelled as its current status is '{order.status}'.",
         )
-
-    order.status = "Cancelled"
-    order.cancellation_reason = body.reason
-    order.refund_status = "Refund process initiated"
-    db.add(order)
-    db.commit()
-    db.refresh(order)
-
-    return format_order(order)
-
-
-@router.patch("/{order_id}/address", summary="Update delivery address for an order")
-def update_delivery_address(order_id: str, body: UpdateAddressRequest, actor: CurrentUser, db: Session = Depends(get_db)):
-    order = _get_accessible_order(order_id, actor, db)
-
-    if order.status in ["Delivered", "Cancelled", "Return Requested"]:
+    if isinstance(action, UpdateAddressAction) and order.status in {"Delivered", "Cancelled", "Return Requested"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot update delivery address for order with status '{order.status}'."
         )
-
-    order.delivery_address = body.new_address
-    db.add(order)
-    db.commit()
-    db.refresh(order)
-
-    return format_order(order)
-
-
-@router.post("/{order_id}/return", summary="Submit a return / refund request")
-def request_order_return(order_id: str, body: ReturnOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)):
-    order = _get_accessible_order(order_id, actor, db)
-
-    if order.status not in ["Delivered", "Shipped", "In Transit"]:
+    if isinstance(action, ReturnOrderAction) and order.status not in {"Delivered", "Shipped", "In Transit"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot initiate return for order with status '{order.status}'."
         )
+    return order
 
-    order.status = "Return Requested"
-    order.return_reason = body.reason
-    order.return_status = "Approved – Awaiting pickup"
-    order.refund_method = body.refund_method
-    order.estimated_refund_date = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d")
 
-    db.add(order)
+def _preview_action(action: OrderAction, actor: Principal, db: Session) -> OrderActionPreview:
+    db.exec(text("BEGIN IMMEDIATE"))
+    order = _validate_action(action, actor, db)
+    payload = action.model_dump(mode="json")
+    change = {key: value for key, value in payload.items() if key != "user_id"}
+    if isinstance(action, CreateOrderAction):
+        products = _checkout_products(action.items, db)
+        lines = _checkout_lines(products)
+        payload["checkout_quote"] = lines
+        change["items"] = lines
+        change["total_vnd"] = sum(product.price_vnd * quantity for product, quantity in products)
+    elif order is not None:
+        change["order_id"] = order.order_id
+        change["current_status"] = order.status
+        if isinstance(action, UpdateAddressAction):
+            change["current_address"] = order.delivery_address
+
+    now = int(time.time())
+    db.exec(delete(OrderActionTable).where(OrderActionTable.expires_at <= now))
+    action_id = secrets.token_urlsafe(18)
+    confirmation_token = secrets.token_urlsafe(32)
+    expires_at = now + PREVIEW_LIFETIME_SECONDS
+    db.add(OrderActionTable(
+        action_id=action_id,
+        user_id=actor.user_id,
+        session_id=actor.session_id,
+        confirmation_hash=hashlib.sha256(confirmation_token.encode()).hexdigest(),
+        payload_json=json.dumps(payload),
+        expires_at=expires_at,
+        expected_status=order.status if order else None,
+        expected_address=order.delivery_address if order and isinstance(action, UpdateAddressAction) else None,
+    ))
     db.commit()
-    db.refresh(order)
+    return OrderActionPreview(
+        action_id=action_id, confirmation_token=confirmation_token, expires_at=expires_at, change=change,
+    )
 
-    return format_order(order)
+
+@actions_router.post("/preview", status_code=201)
+def preview_order_action(body: OrderActionRequest, actor: CurrentUser, db: Session = Depends(get_db)) -> OrderActionPreview:
+    return _preview_action(body.root, actor, db)
+
+
+@actions_router.post("/{action_id}/confirm")
+def confirm_order_action(action_id: str, body: ConfirmOrderAction, actor: CurrentUser, db: Session = Depends(get_db)):
+    # Lock validation, order writes and recording the result into one transaction.
+    db.exec(text("BEGIN IMMEDIATE"))
+    now = int(time.time())
+    session = db.get(AuthSessionTable, actor.session_id)
+    if session is None or session.expires_at <= now:
+        raise unauthorized()
+
+    preview = db.get(OrderActionTable, action_id)
+    if preview is None or preview.user_id != actor.user_id or preview.session_id != actor.session_id:
+        raise HTTPException(status_code=404, detail="Order action not found.")
+    token_hash = hashlib.sha256(body.confirmation_token.encode()).hexdigest()
+    if not secrets.compare_digest(preview.confirmation_hash, token_hash):
+        raise HTTPException(status_code=403, detail="Invalid order confirmation token.")
+    if preview.expires_at <= now:
+        raise HTTPException(status_code=410, detail="This preview expired. Prepare a new preview.")
+    if preview.result_json is not None:
+        return json.loads(preview.result_json)
+
+    payload = json.loads(preview.payload_json)
+    quote = payload.pop("checkout_quote", None)
+    if payload["action"] == "create" and quote is None:
+        raise HTTPException(status_code=409, detail="Prepare a new preview using catalog product IDs.")
+    action = OrderActionRequest.model_validate(payload).root
+    order = _validate_action(action, actor, db, preview)
+    if isinstance(action, CreateOrderAction):
+        products = _checkout_products(action.items, db)
+        if _checkout_lines(products) != quote:
+            raise HTTPException(status_code=409, detail="The catalog changed. Prepare a new checkout preview.")
+        order = _create_order(action, actor, db, products)
+    elif isinstance(action, CancelOrderAction):
+        order.status = "Cancelled"
+        order.cancellation_reason = action.reason
+        order.refund_status = "Refund process initiated"
+        for item in order.items:
+            if item.product_id is not None:
+                product = db.get(ProductTable, item.product_id)
+                if product is not None:
+                    product.stock_quantity += item.quantity
+    elif isinstance(action, UpdateAddressAction):
+        order.delivery_address = action.new_address
+    else:
+        order.status = "Return Requested"
+        order.return_reason = action.reason
+        order.return_status = "Approved – Awaiting pickup"
+        order.refund_method = action.refund_method
+        order.estimated_refund_date = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d")
+
+    db.flush()
+    result = format_order(order)
+    preview.result_json = json.dumps(result)
+    preview.expires_at = session.expires_at
+    db.commit()
+    return result
+
+
+@router.post("", summary="Prepare a checkout preview", status_code=202, dependencies=[private_response])
+def create_order(body: CreateOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)) -> OrderActionPreview:
+    return _preview_action(CreateOrderAction(**body.model_dump()), actor, db)
+
+
+@router.post(
+    "/{order_id}/cancel", summary="Prepare an order cancellation preview", status_code=202,
+    dependencies=[private_response],
+)
+def cancel_order(order_id: str, body: CancelOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)) -> OrderActionPreview:
+    return _preview_action(CancelOrderAction(order_id=order_id, **body.model_dump()), actor, db)
+
+
+@router.patch(
+    "/{order_id}/address", summary="Prepare an order address change preview", status_code=202,
+    dependencies=[private_response],
+)
+def update_delivery_address(order_id: str, body: UpdateAddressRequest, actor: CurrentUser, db: Session = Depends(get_db)) -> OrderActionPreview:
+    return _preview_action(UpdateAddressAction(order_id=order_id, **body.model_dump()), actor, db)
+
+
+@router.post(
+    "/{order_id}/return", summary="Prepare an order return preview", status_code=202,
+    dependencies=[private_response],
+)
+def request_order_return(order_id: str, body: ReturnOrderRequest, actor: CurrentUser, db: Session = Depends(get_db)) -> OrderActionPreview:
+    return _preview_action(ReturnOrderAction(order_id=order_id, **body.model_dump()), actor, db)

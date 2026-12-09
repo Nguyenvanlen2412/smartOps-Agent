@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from agent.api_client import api_base_url, use_api_client
+from agent.order_confirmation import collect_order_previews, review_order_preview
 from agent.prompt import SYSTEM_PROMPT
 from agent.tools.rag_tool import rag_tool
 from agent.tools.order_tool import (
@@ -132,7 +133,15 @@ def _chat_session(client: httpx.Client, session: dict) -> bool:
             command = user_input.strip().lower()
             if command in {"logout", "exit", "quit"}:
                 return command == "logout"
-            print(f"Agent: {agent.invoke(user_input)}")
+            with collect_order_previews() as previews:
+                answer = agent.invoke(user_input)
+            if previews:
+                for preview in previews:
+                    outcome = review_order_preview(client, preview)
+                    agent.memory.chat_memory.add_ai_message(outcome)
+                    print(outcome)
+            else:
+                print(f"Agent: {answer}")
     except (EOFError, KeyboardInterrupt):
         print()
         return False

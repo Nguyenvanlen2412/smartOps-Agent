@@ -1,6 +1,7 @@
 from langchain_core.tools import tool
 
 from agent.api_client import api_request
+from agent.order_confirmation import queue_order_preview
 
 
 @tool("check_order_status")
@@ -54,77 +55,47 @@ def list_user_orders_tool(user_id: str | None = None) -> str:
         return f"Error listing user orders: {str(e)}"
 
 
+def _prepare_order_change(payload: dict) -> str:
+    try:
+        response = api_request("POST", "/order-actions/preview", json=payload)
+        if response.status_code != 201:
+            detail = response.json().get("detail", response.text)
+            return f"Could not prepare the order change: {detail}"
+        queue_order_preview(response.json())
+        return "Order change prepared. Waiting for the customer to confirm it in the client."
+    except Exception as e:
+        return f"Error preparing order change: {str(e)}"
+
+
 @tool
 def cancel_order_tool(order_id: str, reason: str = "Customer requested cancellation") -> str:
-    """Use this tool to cancel an order by order_id (e.g., 'VN1029'). Only orders in 'Pending Payment' or 'Processing' status can be cancelled."""
-    try:
-        r = api_request("POST", f"/orders/{order_id}/cancel", json={"reason": reason})
-        if r.status_code != 200:
-            err = r.json().get("detail", r.text)
-            return f"Failed to cancel Order '{order_id}': {err}"
-        data = r.json()
-        return f"Order '{order_id}' has been successfully CANCELLED. Status: {data['status']}. Refund status: {data.get('refund_status')}."
-    except Exception as e:
-        return f"Error cancelling order: {str(e)}"
+    """Prepare cancellation of an order in Pending Payment or Processing for customer confirmation."""
+    return _prepare_order_change({"action": "cancel", "order_id": order_id, "reason": reason})
 
 
 @tool
 def update_delivery_address_tool(order_id: str, new_address: str) -> str:
-    """Use this tool to update the delivery address of an existing order before it ships."""
-    try:
-        r = api_request("PATCH", f"/orders/{order_id}/address", json={"new_address": new_address})
-        if r.status_code != 200:
-            err = r.json().get("detail", r.text)
-            return f"Failed to update address for Order '{order_id}': {err}"
-        data = r.json()
-        return f"Delivery address for Order '{order_id}' has been updated to: '{data['delivery_address']}'."
-    except Exception as e:
-        return f"Error updating address: {str(e)}"
+    """Prepare a delivery address change for customer confirmation."""
+    return _prepare_order_change({"action": "update_address", "order_id": order_id, "new_address": new_address})
 
 
 @tool
 def request_order_return_tool(order_id: str, reason: str, refund_method: str = "Original payment method") -> str:
-    """Use this tool to submit a return or refund request for a delivered or shipped order."""
-    try:
-        r = api_request(
-            "POST", f"/orders/{order_id}/return",
-            json={"reason": reason, "refund_method": refund_method},
-        )
-        if r.status_code != 200:
-            err = r.json().get("detail", r.text)
-            return f"Failed to submit return request for Order '{order_id}': {err}"
-        data = r.json()
-        return (
-            f"Return request submitted for Order '{order_id}'. "
-            f"Status: {data['return_status']}. "
-            f"Reason: {data['return_reason']}. "
-            f"Estimated refund date: {data.get('estimated_refund_date')}."
-        )
-    except Exception as e:
-        return f"Error submitting return request: {str(e)}"
+    """Prepare a return request for customer confirmation."""
+    return _prepare_order_change({
+        "action": "return", "order_id": order_id, "reason": reason, "refund_method": refund_method,
+    })
 
 
 @tool
 def create_order_tool(
-    item_name: str, item_price_vnd: int, delivery_address: str,
+    product_id: str, delivery_address: str,
     quantity: int = 1, payment: str = "VNPay QR",
 ) -> str:
-    """Place a new order for the signed-in customer."""
-    try:
-        payload = {
-            "items": [{"name": item_name, "quantity": quantity, "price_vnd": item_price_vnd}],
-            "payment": payment,
-            "delivery_address": delivery_address
-        }
-        r = api_request("POST", "/orders", json=payload)
-        if r.status_code != 200:
-            return f"Failed to create order: {r.text}"
-        data = r.json()
-        return (
-            f"Order successfully created! "
-            f"Order ID: {data['order_id']} | Customer: {data['customer']} | "
-            f"Status: {data['status']} | Estimated Delivery: {data['estimated_delivery']} | "
-            f"Carrier: {data['carrier']} ({data['tracking_number']})."
-        )
-    except Exception as e:
-        return f"Error creating order: {str(e)}"
+    """Prepare checkout for a catalog product ID with server-calculated pricing and stock checks."""
+    return _prepare_order_change({
+        "action": "create",
+        "items": [{"product_id": product_id, "quantity": quantity}],
+        "payment": payment,
+        "delivery_address": delivery_address,
+    })

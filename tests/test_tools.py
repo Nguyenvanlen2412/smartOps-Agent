@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 
+from agent.order_confirmation import collect_order_previews
 from agent.tools.rag_tool import rag_tool
 from agent.tools.order_tool import (
     check_order_status_tool,
@@ -133,12 +134,33 @@ class TestExpandedEcomTools:
     def test_search_products_tool(self, mock_get):
         mock_get.return_value = MagicMock(
             status_code=200,
+            headers={},
             json=lambda: [
                 {"product_id": "PROD-001", "name": "Samsung Galaxy A55 5G", "category": "Mobile Phones", "price_vnd": 9490000, "stock_quantity": 15, "warranty_months": 12}
             ]
         )
         result = search_products_tool.invoke({"query": "Samsung"})
+        mock_get.assert_called_once_with("GET", "/products", params={"query": "Samsung"})
         assert "Samsung Galaxy A55 5G" in result
+
+    @patch("agent.tools.product_tool.api_request")
+    def test_search_products_forwards_filters_and_pagination(self, mock_get):
+        mock_get.return_value = MagicMock(
+            status_code=200,
+            headers={"X-Total-Count": "3"},
+            json=lambda: [
+                {"product_id": "PROD-008", "name": "Demo Laptop", "category": "Laptops", "price_vnd": 17_000_000,
+                 "stock_quantity": 0, "warranty_months": 12},
+            ],
+        )
+        filters = {
+            "category": "Laptops", "min_price": 0, "max_price": 20_000_000, "in_stock": False,
+            "sort": "price_asc", "limit": 1, "offset": 0,
+        }
+        result = search_products_tool.invoke(filters)
+        mock_get.assert_called_once_with("GET", "/products", params=filters)
+        assert "Showing 1 of 3 matching product(s)" in result
+        assert "Demo Laptop" in result
 
     @patch("agent.tools.product_tool.api_request")
     def test_get_product_details_tool(self, mock_get):
@@ -169,12 +191,28 @@ class TestExpandedEcomTools:
 
     @patch("agent.tools.order_tool.api_request")
     def test_cancel_order_tool(self, mock_post):
+        preview = {"action_id": "private-preview-id", "confirmation_token": "private-confirmation-token"}
         mock_post.return_value = MagicMock(
-            status_code=200,
-            json=lambda: {"order_id": "VN1029", "status": "Cancelled", "refund_status": "Initiated"}
+            status_code=201,
+            json=lambda: preview,
         )
-        result = cancel_order_tool.invoke({"order_id": "VN1029", "reason": "Test"})
-        assert "successfully CANCELLED" in result
+        with collect_order_previews() as previews:
+            result = cancel_order_tool.invoke({"order_id": "VN1029", "reason": "Test"})
+        mock_post.assert_called_once_with(
+            "POST", "/order-actions/preview", json={"action": "cancel", "order_id": "VN1029", "reason": "Test"},
+        )
+        assert previews == [preview]
+        assert "Waiting for the customer" in result
+        assert all(secret not in result for secret in preview.values())
+
+    @patch("agent.tools.order_tool.api_request")
+    def test_create_order_tool_sends_catalog_product_id_and_quantity(self, mock_post):
+        mock_post.return_value = MagicMock(status_code=201, json=lambda: {})
+        create_order_tool.invoke({"product_id": "PROD-002", "quantity": 2, "delivery_address": "Test address"})
+        mock_post.assert_called_once_with("POST", "/order-actions/preview", json={
+            "action": "create", "items": [{"product_id": "PROD-002", "quantity": 2}],
+            "payment": "VNPay QR", "delivery_address": "Test address",
+        })
 
     @patch("agent.tools.ticket_tool.api_request")
     def test_list_user_tickets_tool(self, mock_get):

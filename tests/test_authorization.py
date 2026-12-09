@@ -5,7 +5,7 @@ from sqlmodel import Session
 
 from mock_api import auth
 from mock_api.models import AuthAccountTable, Role
-from tests.conftest import ADMIN_ID, OTHER_ID, OWNER_ID, TEST_PASSWORD, sign_in
+from tests.conftest import ADMIN_ID, OTHER_ID, OWNER_ID, TEST_PASSWORD, confirm_order_preview, sign_in
 
 
 @pytest.mark.parametrize(
@@ -67,7 +67,7 @@ def test_customer_order_changes_require_ownership(api_client, method, action, pa
 
 
 @pytest.mark.parametrize(("path", "payload"), [
-    ("/orders", {"items": [{"name": "Test item", "quantity": 1, "price_vnd": 10000}], "payment": "COD"}),
+    ("/orders", {"items": [{"product_id": "PROD-001", "quantity": 1}], "payment": "COD"}),
     ("/tickets", {"issue": "Test issue"}),
 ])
 def test_creation_uses_authenticated_owner(api_client, path, payload):
@@ -75,6 +75,9 @@ def test_creation_uses_authenticated_owner(api_client, path, payload):
     headers = sign_in(api_client, OWNER_ID)
     assert api_client.post(path, headers=headers, json={**payload, "user_id": OTHER_ID}).status_code == 404
     response = api_client.post(path, headers=headers, json=payload)
+    if path == "/orders":
+        assert response.status_code == 202
+        response = confirm_order_preview(api_client, headers, response.json())
     assert response.status_code == 200
     assert response.json()["user_id"] == OWNER_ID
 

@@ -224,6 +224,8 @@ python -m agent.agent
 
 Type `logout` to end the current session and return to sign-in. `quit` or `exit` signs out and closes the CLI. Signing out clears the current conversation history.
 
+For checkout, cancellation, address changes, and returns, the CLI displays the API preview and prompts `Apply this order change? [y/N]`. Enter `y` to apply the displayed change. Enter `n` or press Enter to decline.
+
 ### Manage accounts and sessions
 
 Run these commands in a terminal on the backend machine. Password reset prompts for a new password and confirmation.
@@ -282,11 +284,14 @@ Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`.
 | **Orders** | `GET` | `/orders/{order_id}` | Fetch order details by ID |
 | | `GET` | `/orders/me` | List orders for the signed-in customer |
 | | `GET` | `/orders/user/{user_id}` | List all orders for a specific user |
-| | `POST` | `/orders` | Create a new customer order |
-| | `POST` | `/orders/{order_id}/cancel` | Cancel an eligible order |
-| | `PATCH` | `/orders/{order_id}/address` | Update shipping address |
-| | `POST` | `/orders/{order_id}/return` | Initiate an order return request |
-| **Products** | `GET` | `/products?query={query}` | Search product catalog by key terms |
+| | `POST` | `/orders` | Prepare a checkout preview |
+| | `POST` | `/orders/{order_id}/cancel` | Prepare an order cancellation preview |
+| | `PATCH` | `/orders/{order_id}/address` | Prepare a shipping address change preview |
+| | `POST` | `/orders/{order_id}/return` | Prepare an order return preview |
+| **Order actions** | `POST` | `/order-actions/preview` | Preview a `create`, `cancel`, `update_address`, or `return` action |
+| | `POST` | `/order-actions/{action_id}/confirm` | Apply the previewed change and return the order |
+| **Products** | `GET` | `/products` | Search, filter, sort, and page through the product catalog |
+| | `GET` | `/products/categories` | List the available product categories |
 | | `GET` | `/products/{product_id}` | Get product specs, price, and stock levels |
 | **Tickets** | `POST` | `/tickets` | Create a support ticket |
 | | `GET` | `/tickets/me` | List tickets for the signed-in customer |
@@ -297,6 +302,36 @@ Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`.
 | | `GET` | `/users/{user_id}`, `/users/{user_id}/summary` | Get a customer profile or summary |
 | **Transactions**| `GET` | `/transactions/{txn_id}` | Verify financial transaction status |
 | **Emails** | `POST` | `/emails/notify` | Simulate an admin notification to a customer |
+
+### Catalog filters
+
+```http
+GET /products?category=Laptops&max_price=20000000&in_stock=true&sort=price_asc&limit=20&offset=0
+```
+
+Combine `query`, `category`, inclusive `min_price` and `max_price` in VND, and `in_stock` to narrow the results. `in_stock=true` matches available items and `in_stock=false` matches out-of-stock items. Omit it to include both. Set `sort` to `price_asc` or `price_desc`. Products with equal prices are ordered by product ID.
+
+Use `limit` from 1 to 100 and `offset` to page through results. The body is an array of products, and `X-Total-Count` gives the number of matches before pagination. Omitting both pagination parameters returns every match. `GET /products/categories` returns an alphabetically sorted array of category names.
+
+### Confirming order changes
+
+Send the requested change to `POST /order-actions/preview`. For example, a cancellation body is `{"action":"cancel","order_id":"VN1029","reason":"Changed my mind"}`. The existing order write URLs also prepare previews and return `202 Accepted`.
+
+Display the returned `change` to the customer. On approval, use the same bearer session to call `POST /order-actions/{action_id}/confirm` with JSON containing the returned `confirmation_token`. Keep that token in the client. A preview expires after five minutes. Repeating a successful confirmation in the same session returns the original result without applying the change again. Ineligible or changed orders require a new preview.
+
+### Checkout prices and stock
+
+For checkout, send catalog product IDs and positive integer quantities. For example, `POST /orders` accepts the following body.
+
+```json
+{
+  "items": [{"product_id": "PROD-002", "quantity": 2}],
+  "payment": "VNPay QR",
+  "delivery_address": "123 Test Street, Hanoi"
+}
+```
+
+The preview shows catalog names, unit prices, and the total in VND. Confirmation rechecks the quote and availability, then saves the order and deducts stock together. A changed quote or stock shortage returns `409 Conflict`. Confirming cancellation restores stock for catalog-backed orders. Order details retain the name and unit price recorded at checkout.
 
 ---
 

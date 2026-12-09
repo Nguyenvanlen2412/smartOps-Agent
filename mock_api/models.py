@@ -36,6 +36,20 @@ class AuthSessionTable(SQLModel, table=True):
     expires_at: int = Field(index=True)
 
 
+class OrderActionTable(SQLModel, table=True):
+    __tablename__ = "order_actions"
+
+    action_id: str = Field(primary_key=True)
+    user_id: str = Field(foreign_key="users.user_id")
+    session_id: str
+    confirmation_hash: str
+    payload_json: str
+    expires_at: int = Field(index=True)
+    expected_status: str | None = None
+    expected_address: str | None = None
+    result_json: str | None = None
+
+
 class ProductTable(SQLModel, table=True):
     __tablename__ = "products"
 
@@ -53,6 +67,7 @@ class OrderItemTable(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     order_id: str = Field(foreign_key="orders.order_id")
+    product_id: str | None = Field(default=None, foreign_key="products.product_id")
     name: str
     quantity: int
     price_vnd: int

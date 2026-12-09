@@ -5,3 +5,4 @@ __pycache__/
 chroma_db/
 mock_api/smartops.db
 mock_api/smartops.db-*
+AGENT.md
