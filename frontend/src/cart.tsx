@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ApiError, request, type Order, type OrderPreview, type Product, type Session } from './api'
+import { ApiError, confirmOrderPreview, request, type CheckoutChange, type OrderPreview, type Product, type Session } from './api'
 import { formatPrice } from './catalog'
 import { ProductImage } from './storefront'
 
@@ -17,7 +17,7 @@ type CartProps = {
 
 export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }: CartProps) {
   const [address, setAddress] = useState('')
-  const [preview, setPreview] = useState<OrderPreview>()
+  const [preview, setPreview] = useState<OrderPreview<CheckoutChange>>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pendingRequest = useRef<AbortController | null>(null)
@@ -41,14 +41,12 @@ export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }:
     setBusy(true)
     try {
       if (preview) {
-        const { data } = await request<Order>(`/order-actions/${encodeURIComponent(preview.action_id)}/confirm`, {
-          token, signal, body: { confirmation_token: preview.confirmation_token },
-        })
+        const { data } = await confirmOrderPreview(preview, token, signal)
         if (signal.aborted) return
         onOrdered()
         navigate('/don-hang', { replace: true, state: { createdOrder: data.order_id } })
       } else {
-        const { data } = await request<OrderPreview>('/orders', { token, signal, body: {
+        const { data } = await request<OrderPreview<CheckoutChange>>('/orders', { token, signal, body: {
           items: cart.map(({ product, quantity }) => ({ product_id: product.product_id, quantity })),
           payment: 'Cash on Delivery (COD)',
           delivery_address: address.trim(),

@@ -37,10 +37,32 @@ export interface Order {
   total_vnd: number
 }
 
-export interface OrderPreview {
+type ExistingOrderChange = { order_id: string; current_status: string }
+
+export interface CheckoutChange {
+  action: 'create'
+  items: OrderItem[]
+  total_vnd: number
+  delivery_address: string | null
+  payment: string
+}
+
+export type OrderChange = CheckoutChange | (ExistingOrderChange & (
+  { action: 'cancel'; reason: string | null }
+  | { action: 'update_address'; current_address: string | null; new_address: string }
+  | { action: 'return'; reason: string; refund_method: string | null }
+))
+
+export interface OrderPreview<Change extends OrderChange = OrderChange> {
   action_id: string
   confirmation_token: string
-  change: { items: OrderItem[]; total_vnd: number; delivery_address: string; payment: string }
+  expires_at: number
+  change: Change
+}
+
+export interface ChatResponse {
+  reply: string
+  order_previews: OrderPreview[]
 }
 
 export class ApiError extends Error {
@@ -77,6 +99,12 @@ export async function request<T>(path: string, { token, body, signal }: Options 
   }
 
   return { data: response.status === 204 ? undefined as T : await response.json(), response }
+}
+
+export function confirmOrderPreview(preview: OrderPreview, token: string, signal: AbortSignal) {
+  return request<Order>(`/order-actions/${encodeURIComponent(preview.action_id)}/confirm`, {
+    token, signal, body: { confirmation_token: preview.confirmation_token },
+  })
 }
 
 type Resource<T> = { result?: ApiResult<T>; error?: Error; pending: boolean; retry: () => void }

@@ -254,6 +254,8 @@ Open the local URL printed by Vite. The storefront calls FastAPI at `http://127.
 
 Run `npm run build` from `frontend/` to type-check and build the storefront. For static hosting, route `/api` to FastAPI or set `VITE_API_BASE_URL` at build time, and configure the host to serve `index.html` for storefront routes.
 
+To use the assistant, configure `GOOGLE_API_KEY` on the backend and index the FAQ and policy documents as shown above. Open **Trợ lý TechShop** in the storefront and sign in. The chat panel stays open as you browse, and closing it keeps the visible messages until you reload or sign out. Review order changes in the chat and select **Xác nhận** to apply them.
+
 ### Storefront artwork
 
 The WebP assets in `frontend/public/media/` were made with the built-in image generator. The product images are illustrations.
@@ -302,6 +304,7 @@ Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`.
 | **Authentication** | `POST` | `/auth/signup` | Create a customer account and get its generated user ID |
 | **Authentication** | `POST` | `/auth/login` | Sign in and get a bearer token |
 | **Authentication** | `POST` | `/auth/logout` | Revoke the session for the supplied bearer token |
+| **Chat** | `POST` | `/chat` | Send a message to the signed-in assistant session |
 | **Orders** | `GET` | `/orders/{order_id}` | Fetch order details by ID |
 | | `GET` | `/orders/me` | List orders for the signed-in customer |
 | | `GET` | `/orders/user/{user_id}` | List all orders for a specific user |
@@ -323,6 +326,26 @@ Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`.
 | | `GET` | `/users/{user_id}`, `/users/{user_id}/summary` | Get a customer profile or summary |
 | **Transactions**| `GET` | `/transactions/{txn_id}` | Verify financial transaction status |
 | **Emails** | `POST` | `/emails/notify` | Simulate an admin notification to a customer |
+
+### Chat API
+
+Set `GOOGLE_API_KEY` on the FastAPI backend and sign in with `POST /auth/login`. Send one message of up to 4,000 characters per request.
+
+```http
+POST /chat
+Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{"message":"Where is my order VN1024?"}
+```
+
+```json
+{"reply":"Order VN1024 is in transit.","order_previews":[]}
+```
+
+The server calls Gemini and keeps the conversation in memory for the bearer session. Send follow-up messages using the same token. Each login starts with a fresh conversation. Logout clears its conversation and expired tokens return `401`. Run a single API worker for this version. A restart or reload clears its in-memory history.
+
+If the assistant prepares an order change, `order_previews` contains the same preview objects as `POST /order-actions/preview`. Show each `change` to the customer. After explicit approval, call `POST /order-actions/{action_id}/confirm` with the preview's `confirmation_token` and the same bearer token. A chat message such as “yes” does not apply an order change.
 
 ### Catalog filters
 

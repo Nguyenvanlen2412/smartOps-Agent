@@ -2,11 +2,15 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { CheckCircle2, Package, UserRound } from 'lucide-react'
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, request, type Order, type Session, useResource } from './api'
-import { formatDate, formatPrice } from './catalog'
+import { formatDate, formatOrderStatus, formatPrice } from './catalog'
 import { PageState } from './storefront'
 
 function signedInDestination(params: URLSearchParams) {
-  return params.get('next') === 'cart' ? '/gio-hang' : '/don-hang'
+  switch (params.get('next')) {
+    case 'cart': return '/gio-hang'
+    case 'chat': return '/'
+    default: return '/don-hang'
+  }
 }
 
 export function AccountPage({ session, onLogin }: { session: Session | null; onLogin: (session: Session) => void }) {
@@ -76,13 +80,6 @@ export function AccountPage({ session, onLogin }: { session: Session | null; onL
   )
 }
 
-const statusLabels = new Map([
-  ['Processing', 'Đang xử lý'], ['Shipped', 'Đã gửi hàng'], ['In Transit', 'Đang vận chuyển'],
-  ['Delivered', 'Đã giao'], ['Cancelled', 'Đã hủy'], ['Delayed', 'Giao hàng chậm'],
-  ['Return Requested', 'Đã yêu cầu trả hàng'], ['Partially Refunded', 'Đã hoàn tiền một phần'],
-  ['Refunded', 'Đã hoàn tiền'],
-])
-
 export function OrdersPage({ session, onExpire }: { session: Session | null; onExpire: (token: string) => void }) {
   const token = session?.access_token
   const orders = useResource<Order[]>(token ? '/orders/me' : '', token)
@@ -117,7 +114,7 @@ function OrderCard({ order }: { order: Order }) {
     <article className="order-card">
       <div className="order-header">
         <div><h2>{order.order_id}</h2><p>{formatDate(order.order_date)}</p></div>
-        <span className="order-status">{statusLabels.get(order.status) ?? order.status}</span>
+        <span className="order-status">{formatOrderStatus(order.status)}</span>
       </div>
       <ul className="order-items">{order.items.map((item, index) => <li key={index}>
         <span>{item.name} <span className="muted">× {item.quantity}</span></span>

@@ -28,3 +28,12 @@ export function formatDate(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : dateFormat.format(date)
 }
+
+const orderStatuses = new Map([
+  ['Pending Payment', 'Chờ thanh toán'], ['Processing', 'Đang xử lý'], ['Shipped', 'Đã gửi hàng'],
+  ['In Transit', 'Đang vận chuyển'], ['Delivered', 'Đã giao'], ['Cancelled', 'Đã hủy'],
+  ['Delayed', 'Giao hàng chậm'], ['Return Requested', 'Đã yêu cầu trả hàng'],
+  ['Partially Refunded', 'Đã hoàn tiền một phần'], ['Refunded', 'Đã hoàn tiền'],
+])
+
+export const formatOrderStatus = (status: string) => orderStatuses.get(status) ?? status

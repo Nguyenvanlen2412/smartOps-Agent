@@ -1,11 +1,16 @@
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Protocol
 
 import httpx
 
 
-_active_client: ContextVar[httpx.Client | None] = ContextVar("smartops_api_client", default=None)
+class ToolAPIClient(Protocol):
+    def request(self, method: str, path: str, **kwargs) -> httpx.Response: ...
+
+
+_active_client: ContextVar[ToolAPIClient | None] = ContextVar("smartops_api_client", default=None)
 
 
 def api_base_url() -> str:
@@ -13,7 +18,7 @@ def api_base_url() -> str:
 
 
 @contextmanager
-def use_api_client(client: httpx.Client | None):
+def use_api_client(client: ToolAPIClient | None):
     context_token = _active_client.set(client)
     try:
         yield

@@ -1,7 +1,7 @@
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
@@ -120,8 +120,15 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
     return result
 
 
+async def _clear_chat_session(request: Request, session_id: str) -> None:
+    request.app.state.chat_sessions.pop(session_id, None)
+
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(actor: CurrentUser, db: Session = Depends(get_db)) -> Response:
+def logout(
+    actor: CurrentUser, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
+) -> Response:
     db.exec(delete(AuthSessionTable).where(AuthSessionTable.session_id == actor.session_id))
     db.commit()
+    background_tasks.add_task(_clear_chat_session, request, actor.session_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

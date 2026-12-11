@@ -5,6 +5,7 @@ import { AccountPage, OrdersPage } from './account'
 import { ApiError, request, type Product, type Session, useResource } from './api'
 import { CartPage, type CartLine } from './cart'
 import { categoryInfo, sortCategories } from './catalog'
+import { ChatWidget } from './chat'
 import { CatalogPage, PageState, ProductPage, SiteSearch } from './storefront'
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -26,6 +27,8 @@ export default function App() {
   const [session, setSession] = useState(() => readStorage<Session | null>('techshop-session', null))
   const [cart, setCart] = useState(() => readStorage<CartLine[]>('techshop-cart', []))
   const [notice, setNotice] = useState('')
+  const [chatOpen, setChatOpen] = useState(false)
+  const [orderRevision, setOrderRevision] = useState(0)
   const { pathname, search, hash } = useLocation()
   const params = new URLSearchParams(search)
   const currentCategory = pathname === '/' ? params.get('category') ?? '' : null
@@ -115,8 +118,12 @@ export default function App() {
       <Routes>
         <Route path="/" element={<CatalogPage />} />
         <Route path="/san-pham/:productId" element={<ProductPage addToCart={addToCart} />} />
-        <Route path="/tai-khoan" element={<AccountPage session={session} onLogin={(value) => { setNotice(''); setSession(value) }} />} />
-        <Route path="/don-hang" element={<OrdersPage session={session} onExpire={expire} />} />
+        <Route path="/tai-khoan" element={<AccountPage session={session} onLogin={(value) => {
+          setNotice('')
+          setSession(value)
+          if (params.get('next') === 'chat') setChatOpen(true)
+        }} />} />
+        <Route path="/don-hang" element={<OrdersPage key={orderRevision} session={session} onExpire={expire} />} />
         <Route path="/gio-hang" element={<CartPage key={session?.access_token ?? 'guest'} cart={cart} session={session} updateQuantity={updateQuantity} onExpire={expire} onOrdered={() => setCart([])} />} />
         <Route path="*" element={<main id="noi-dung" className="store-container inner-page">
           <PageState title="Trang không tồn tại" />
@@ -126,6 +133,7 @@ export default function App() {
       <footer className="site-footer">
         <div className="store-container footer-main"><Brand /><Link to="/#san-pham">Danh mục sản phẩm</Link></div>
       </footer>
+      <ChatWidget session={session} open={chatOpen} onOpen={setChatOpen} onExpire={expire} onOrderChanged={() => setOrderRevision((value) => value + 1)} />
     </>
   )
 }
