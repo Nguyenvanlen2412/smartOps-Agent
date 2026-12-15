@@ -8,6 +8,7 @@ def test_create_order(api_client):
         "items": [{"product_id": "PROD-002", "quantity": 1}],
         "payment": "VNPay QR",
         "delivery_address": "123 Test Street, Hanoi",
+        "contact_phone": "+84 (90) 123-4567",
         "note": "Deliver during working hours",
     }
     headers = sign_in(api_client, OWNER_ID)
@@ -16,6 +17,7 @@ def test_create_order(api_client):
     preview = api_client.post("/orders", headers=headers, json=payload)
     assert preview.status_code == 202
     assert preview.json()["change"]["total_vnd"] == 2190000
+    assert preview.json()["change"]["contact_phone"] == "+84901234567"
     assert api_client.get("/orders/me", headers=headers).json() == original
     assert api_client.get("/products/PROD-002").json()["stock_quantity"] == in_stock
 
@@ -23,7 +25,11 @@ def test_create_order(api_client):
     assert response.status_code == 200
     data = response.json()
     assert data["order_id"].startswith("VN")
-    assert data["status"] == "Processing"
+    assert data["status"] == "Awaiting Confirmation"
+    assert data["tracking_number"] is None
+    assert data["carrier"] is None
+    assert data["estimated_delivery"] is None
+    assert data["contact_phone"] == "+84901234567"
     assert data["items"] == [{
         "product_id": "PROD-002", "name": "Logitech MX Master 3S", "quantity": 1, "price_vnd": 2190000,
     }]

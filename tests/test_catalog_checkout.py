@@ -2,16 +2,17 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 
 import pytest
-from sqlmodel import Session, create_engine
+from sqlmodel import Session, SQLModel, create_engine
 
 from mock_api import database
-from mock_api.models import OrderActionTable, OrderItemTable, ProductTable
+from mock_api.models import OrderActionTable, OrderItemTable, OrderTable, ProductTable
 from tests.conftest import OTHER_ID, OWNER_ID, confirm_order_preview, sign_in
 
 
 def _preview(client, headers, items):
     return client.post("/order-actions/preview", headers=headers, json={
         "action": "create", "items": items, "payment": "COD", "delivery_address": "Test address",
+        "contact_phone": "0901234567",
     })
 
 
@@ -26,6 +27,18 @@ def _preview(client, headers, items):
 def test_checkout_rejects_invalid_cart_items(api_client, items, expected_status):
     headers = sign_in(api_client, OWNER_ID)
     assert _preview(api_client, headers, items).status_code == expected_status
+
+
+@pytest.mark.parametrize("phone", [None, "   ", "1234567", "+84 90 ext 1", 901234567])
+def test_checkout_requires_valid_delivery_phone(api_client, phone):
+    headers = sign_in(api_client, OWNER_ID)
+    body = {"items": [{"product_id": "PROD-001", "quantity": 1}], "payment": "COD"}
+    if phone is not None:
+        body["contact_phone"] = phone
+    for path, request_body in [("/orders", body), ("/order-actions/preview", {"action": "create", **body})]:
+        response = api_client.post(path, headers=headers, json=request_body)
+        assert response.status_code == 422
+        assert any(error["loc"][-1] == "contact_phone" for error in response.json()["detail"])
 
 
 def test_checkout_combines_duplicate_lines_and_cancel_releases_stock_once(api_client):
@@ -123,6 +136,43 @@ def test_legacy_pending_checkout_requires_fresh_quote(api_client, isolated_api_d
         db.commit()
 
     assert confirm_order_preview(api_client, headers, preview).status_code == 409
+
+
+def test_pre_existing_checkout_preview_without_phone_requires_new_preview(api_client, isolated_api_db):
+    headers = sign_in(api_client, OWNER_ID)
+    preview = _preview(api_client, headers, [{"product_id": "PROD-001", "quantity": 1}]).json()
+    with Session(isolated_api_db) as db:
+        action = db.get(OrderActionTable, preview["action_id"])
+        payload = json.loads(action.payload_json)
+        del payload["contact_phone"]
+        action.payload_json = json.dumps(payload)
+        db.commit()
+
+    response = confirm_order_preview(api_client, headers, preview)
+    assert response.status_code == 409
+    assert "phone number" in response.json()["detail"]
+
+
+def test_legacy_orders_load_after_phone_column_upgrade(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'legacy-phones.db').as_posix()}")
+    monkeypatch.setattr(database, "engine", engine)
+    try:
+        SQLModel.metadata.create_all(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE orders DROP COLUMN contact_phone")
+            connection.exec_driver_sql(
+                "INSERT INTO orders (order_id, customer, user_id, status, payment, order_date) "
+                "VALUES ('VN0001', 'Legacy customer', 'U00001', 'Processing', 'COD', '2025-05-21')"
+            )
+
+        database.init_db()
+        database.init_db()
+        with Session(engine) as db:
+            order = db.get(OrderTable, "VN0001")
+            assert order.status == "Processing"
+            assert order.contact_phone is None
+    finally:
+        engine.dispose()
 
 
 def test_legacy_order_items_keep_their_historical_values_after_upgrade(tmp_path, monkeypatch):

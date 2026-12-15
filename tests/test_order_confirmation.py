@@ -63,7 +63,7 @@ def test_concurrent_checkout_confirmation_creates_one_order(api_client):
     in_stock = api_client.get("/products/PROD-001").json()["stock_quantity"]
     response = api_client.post("/order-actions/preview", headers=headers, json={
         "action": "create", "items": [{"product_id": "PROD-001", "quantity": 2}],
-        "payment": "COD", "delivery_address": "Test address",
+        "payment": "COD", "delivery_address": "Test address", "contact_phone": "0901234567",
     })
     assert response.status_code == 201
     preview = response.json()
