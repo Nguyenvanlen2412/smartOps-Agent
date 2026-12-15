@@ -17,6 +17,7 @@ type CartProps = {
 
 export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }: CartProps) {
   const [address, setAddress] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
   const [preview, setPreview] = useState<OrderPreview<CheckoutChange>>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -50,6 +51,7 @@ export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }:
           items: cart.map(({ product, quantity }) => ({ product_id: product.product_id, quantity })),
           payment: 'Cash on Delivery (COD)',
           delivery_address: address.trim(),
+          contact_phone: contactPhone.trim(),
         } })
         if (!signal.aborted) setPreview(data)
       }
@@ -57,6 +59,8 @@ export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }:
       if (signal.aborted) return
       if (error instanceof ApiError && error.status === 401) {
         onExpire(token)
+      } else if (error instanceof ApiError && error.status === 422 && !preview) {
+        setError('Số điện thoại giao hàng cần có từ 8 đến 15 chữ số, có thể bắt đầu bằng dấu +.')
       } else if (error instanceof ApiError && [404, 409, 410].includes(error.status)) {
         setPreview(undefined)
         setError(error.status === 410 ? 'Bản xem trước đã hết hạn. Vui lòng kiểm tra lại đơn hàng.' : 'Sản phẩm hoặc số lượng đã thay đổi. Vui lòng kiểm tra giỏ hàng.')
@@ -94,7 +98,11 @@ export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }:
           {preview ? <>
             <ul className="order-items">{preview.change.items.map((item, index) => <li key={index}><span>{item.name} × {item.quantity}</span><span>{formatPrice(item.price_vnd * item.quantity)}</span></li>)}</ul>
             <p className="checkout-address">{preview.change.delivery_address}</p>
-          </> : session && <label>Địa chỉ giao hàng<input name="address" autoComplete="street-address" required maxLength={300} value={address} onChange={(event) => setAddress(event.target.value)} /></label>}
+            <p className="checkout-address">Số điện thoại giao hàng <strong>{preview.change.contact_phone}</strong></p>
+          </> : session && <>
+            <label>Địa chỉ giao hàng<input name="address" autoComplete="street-address" required maxLength={300} value={address} onChange={(event) => setAddress(event.target.value)} /></label>
+            <label>Số điện thoại giao hàng<input type="tel" name="contact_phone" autoComplete="tel" required maxLength={32} value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} /></label>
+          </>}
           <p className="field-note">Đơn hàng thử nghiệm · Thanh toán khi nhận hàng</p>
           <div className="order-total"><span>{preview ? 'Tổng cộng' : 'Tạm tính'}</span><strong>{formatPrice(preview?.change.total_vnd ?? total)}</strong></div>
           {error && <p className="error-note" role="alert">{error}</p>}

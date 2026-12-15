@@ -163,6 +163,12 @@ h1, h2, h3 { line-height: 1.2; }
 .order-header, .order-total, .order-items li { display: flex; justify-content: space-between; gap: 12px; }
 .order-header p { margin-top: 4px; color: var(--muted); font-size: 0.88rem; }
 .order-status { align-self: start; padding: 6px 9px; border-radius: 7px; background: #eaf2ff; color: var(--blue-hover); font-size: 0.88rem; font-weight: 620; }
+.order-status-pending { background: #fff3d8; color: #795015; }
+.staff-orders-link { display: inline-block; margin-bottom: 12px; color: var(--blue-hover); text-decoration: underline; }
+.staff-error { margin-block: 10px; }
+.staff-order-action { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; }
+.staff-order-action p { display: grid; gap: 4px; font-size: 0.9rem; }
+.staff-order-action p span { color: var(--muted); }
 .order-items { padding-block: 12px; display: grid; gap: 7px; font-size: 0.92rem; }
 .order-items li > span:last-child { white-space: nowrap; }
 .order-total { border-top: 1px solid var(--line); padding-top: 10px; }

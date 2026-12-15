@@ -29,7 +29,10 @@ export function formatDate(value: string) {
   return Number.isNaN(date.getTime()) ? value : dateFormat.format(date)
 }
 
+export const awaitingConfirmation = 'Awaiting Confirmation'
+
 const orderStatuses = new Map([
+  [awaitingConfirmation, 'Chờ xác nhận'],
   ['Pending Payment', 'Chờ thanh toán'], ['Processing', 'Đang xử lý'], ['Shipped', 'Đã gửi hàng'],
   ['In Transit', 'Đang vận chuyển'], ['Delivered', 'Đã giao'], ['Cancelled', 'Đã hủy'],
   ['Delayed', 'Giao hàng chậm'], ['Return Requested', 'Đã yêu cầu trả hàng'],

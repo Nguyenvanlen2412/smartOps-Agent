@@ -20,6 +20,7 @@ function PreviewDetails({ change }: { change: OrderChange }) {
       <dl className="chat-preview-details">
         <div><dt>Tổng cộng</dt><dd><strong>{formatPrice(change.total_vnd)}</strong></dd></div>
         <div><dt>Địa chỉ giao</dt><dd>{change.delivery_address || 'Chưa có địa chỉ'}</dd></div>
+        <div><dt>Số điện thoại giao hàng</dt><dd>{change.contact_phone}</dd></div>
         <div><dt>Thanh toán</dt><dd>{change.payment === 'Cash on Delivery (COD)' ? 'Khi nhận hàng' : change.payment}</dd></div>
       </dl>
     </>
@@ -91,7 +92,7 @@ export function ChatOrderPreview({ preview, token, onExpire, onOrderChanged, onC
     <h3><ClipboardList size={17} aria-hidden="true" />{titles[preview.change.action]}</h3>
     <PreviewDetails change={preview.change} />
     {error && <p className="chat-error" role="alert">{error}</p>}
-    {order ? <p className="chat-preview-result" role="status">Đã xác nhận đơn <strong>{order.order_id}</strong> · {formatOrderStatus(order.status)}. <Link to="/don-hang" onClick={onClose}>Xem đơn hàng</Link></p>
+    {order ? <p className="chat-preview-result" role="status">{preview.change.action === 'create' ? 'TechShop đã nhận đơn' : 'Đã áp dụng yêu cầu cho đơn'} <strong>{order.order_id}</strong> · {formatOrderStatus(order.status)}. <Link to="/don-hang" onClick={onClose}>Xem đơn hàng</Link></p>
       : decision === 'ignored' ? <p className="chat-preview-result" role="status">Đã bỏ qua yêu cầu.</p>
       : !decision && <div className="chat-preview-actions">
         <button type="button" className="button primary" disabled={pending} onClick={confirm}>{pending ? 'Đang xác nhận…' : 'Xác nhận'}</button>
