@@ -1,12 +1,13 @@
 # mock_api/main.py
 from contextlib import asynccontextmanager
+from anyio import CapacityLimiter
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session
 
 from mock_api.database import init_db, engine
 from mock_api.seed import seed_initial_data
-from mock_api.routers import auth_router, emails, tickets, orders, transactions, products, users
+from mock_api.routers import auth_router, chat, emails, tickets, orders, transactions, products, users
 
 
 @asynccontextmanager
@@ -15,7 +16,10 @@ async def lifespan(app: FastAPI):
     init_db()
     with Session(engine) as session:
         seed_initial_data(session)
+    app.state.chat_sessions = {}
+    app.state.chat_workers = CapacityLimiter(8)
     yield
+    app.state.chat_sessions.clear()
 
 
 app = FastAPI(
@@ -37,6 +41,7 @@ app.add_middleware(
 
 # Register routers
 app.include_router(auth_router.router)
+app.include_router(chat.router)
 app.include_router(orders.router)
 app.include_router(orders.actions_router)
 app.include_router(tickets.router)

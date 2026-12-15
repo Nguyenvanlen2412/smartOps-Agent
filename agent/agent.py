@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from agent.api_client import api_base_url, use_api_client
+from agent.api_client import ToolAPIClient, api_base_url, use_api_client
 from agent.order_confirmation import collect_order_previews, review_order_preview
 from agent.prompt import SYSTEM_PROMPT
 from agent.tools.rag_tool import rag_tool
@@ -40,7 +40,7 @@ class SmartOpsAgent:
 
     def __init__(
         self, model: str = None, temperature: float = None,
-        *, api_client: httpx.Client | None = None, role: str = "user",
+        *, api_client: ToolAPIClient | None = None, role: str = "user", verbose: bool = True,
     ):
         self.model = model or self.DEFAULT_MODEL
         self.temperature = temperature or self.DEFAULT_TEMPERATURE
@@ -66,9 +66,9 @@ class SmartOpsAgent:
             memory_key="chat_history", return_messages=True, output_key="output"
         )
         self._llm = ChatGoogleGenerativeAI(model=self.model, temperature=self.temperature)
-        self._executor = self._build_executor()
+        self._executor = self._build_executor(verbose)
 
-    def _build_executor(self) -> AgentExecutor:
+    def _build_executor(self, verbose: bool) -> AgentExecutor:
         prompt = ChatPromptTemplate.from_messages([
             ("system", SYSTEM_PROMPT),
             MessagesPlaceholder(variable_name="chat_history"),
@@ -80,13 +80,13 @@ class SmartOpsAgent:
             agent=agent,
             tools=self.tools,
             memory=self.memory,
-            verbose=True,
+            verbose=verbose,
             return_intermediate_steps=True,
         )
 
-    def invoke(self, user_input: str) -> str:
+    def invoke(self, user_input: str, *, api_client: ToolAPIClient | None = None) -> str:
         """Send a message to the agent and return the output string."""
-        with use_api_client(self._api_client):
+        with use_api_client(api_client if api_client is not None else self._api_client):
             response = self._executor.invoke({"input": user_input})
         output = response.get("output", "")
         if isinstance(output, list):

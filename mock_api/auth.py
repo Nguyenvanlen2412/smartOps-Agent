@@ -31,6 +31,7 @@ class Principal:
     name: str
     role: Role
     session_id: str
+    expires_at: int
 
 
 def hash_password(password: str) -> str:
@@ -109,7 +110,7 @@ def get_current_user(
         raise unauthorized() from None
 
     result = db.exec(
-        select(UserTable, AuthAccountTable.role)
+        select(UserTable, AuthAccountTable.role, AuthSessionTable.expires_at)
         .join(AuthAccountTable, AuthAccountTable.user_id == UserTable.user_id)
         .join(AuthSessionTable, AuthSessionTable.user_id == AuthAccountTable.user_id)
         .where(
@@ -121,8 +122,10 @@ def get_current_user(
     ).first()
     if result is None:
         raise unauthorized()
-    user, role = result
-    return Principal(user_id=user.user_id, name=user.name, role=role, session_id=claims["jti"])
+    user, role, expires_at = result
+    return Principal(
+        user_id=user.user_id, name=user.name, role=role, session_id=claims["jti"], expires_at=expires_at,
+    )
 
 
 CurrentUser = Annotated[Principal, Depends(get_current_user)]
