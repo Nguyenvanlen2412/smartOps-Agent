@@ -5,7 +5,7 @@ from sqlmodel import Session, select
 
 from mock_api.auth import verify_password
 from mock_api.models import AuthAccountTable, Role, UserTable
-from tests.conftest import OWNER_ID, TEST_PASSWORD, sign_in
+from tests.conftest import ADMIN_ID, OTHER_ID, OWNER_ID, TEST_PASSWORD, sign_in
 
 
 SIGNUP = {"name": " New Customer ", "email": "New.Customer@EXAMPLE.COM", "password": TEST_PASSWORD}
@@ -24,12 +24,37 @@ def test_signup_creates_customer_who_can_sign_in(api_client, isolated_api_db):
         assert account.password_hash.startswith("$argon2id$")
         assert verify_password(TEST_PASSWORD, account.password_hash)
 
-    headers = sign_in(api_client, user_id)
+    login = api_client.post("/auth/login", json={"email": "  New.Customer@EXAMPLE.COM  ", "password": TEST_PASSWORD})
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     profile = api_client.get("/users/me", headers=headers)
     assert profile.status_code == 200
     assert profile.json() == {"user_id": user_id, "name": "New Customer", "email": "new.customer@example.com"}
     assert api_client.get("/orders/VN1024", headers=headers).status_code == 404
     assert api_client.patch("/tickets/TKT-0882", json={"status": "Resolved"}, headers=headers).status_code == 403
+
+
+def test_existing_admin_can_sign_in_by_email(api_client):
+    response = api_client.post("/auth/login", json={"email": "ADMIN@EXAMPLE.TEST", "password": TEST_PASSWORD})
+    assert response.status_code == 200
+    assert response.json()["user_id"] == ADMIN_ID
+    assert response.json()["role"] == "admin"
+
+
+def test_email_sign_in_rejects_ambiguous_existing_accounts(api_client, isolated_api_db):
+    with Session(isolated_api_db) as db:
+        db.get(UserTable, OTHER_ID).email = " VAN.AN@GMAIL.COM "
+        db.commit()
+
+    response = api_client.post("/auth/login", json={"email": "van.an@gmail.com", "password": TEST_PASSWORD})
+    assert response.status_code == 401
+    assert api_client.get("/users/me", headers=sign_in(api_client, OWNER_ID)).status_code == 200
+
+
+def test_login_with_two_identifiers_is_rejected_without_echoing_credentials(api_client):
+    response = api_client.post("/auth/login", json={"email": "van.an@gmail.com", "user_id": OWNER_ID, "password": TEST_PASSWORD})
+    assert response.status_code == 422
+    assert TEST_PASSWORD not in response.text
 
 
 def test_signup_rejects_email_on_existing_unprovisioned_profile(api_client, isolated_api_db):

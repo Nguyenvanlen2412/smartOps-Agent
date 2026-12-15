@@ -74,8 +74,9 @@ def test_password_reset_revokes_all_sessions_and_replaces_password(api_client, i
 
 
 @pytest.mark.parametrize("operation", ["--disable", "--reset-password"])
+@pytest.mark.parametrize("identifier", [{"user_id": OWNER_ID}, {"email": "van.an@gmail.com"}])
 def test_in_progress_login_cannot_issue_session_after_account_change(
-    api_client, isolated_api_db, monkeypatch, operation,
+    api_client, isolated_api_db, monkeypatch, operation, identifier,
 ):
     def verify_then_change_account(password, password_hash):
         valid = auth.verify_password(password, password_hash)
@@ -83,9 +84,23 @@ def test_in_progress_login_cannot_issue_session_after_account_change(
         return valid
 
     monkeypatch.setattr(auth_router, "verify_password", verify_then_change_account)
-    assert _login(api_client).status_code == 401
+    assert api_client.post("/auth/login", json={**identifier, "password": TEST_PASSWORD}).status_code == 401
     with Session(isolated_api_db) as db:
         assert db.exec(select(AuthSessionTable)).first() is None
+
+
+def test_provision_rejects_an_email_already_used_for_login(isolated_api_db, monkeypatch):
+    monkeypatch.setattr(provision_account, "engine", isolated_api_db)
+    monkeypatch.setattr(provision_account, "getpass", lambda prompt: NEW_PASSWORD)
+    monkeypatch.setattr(sys, "argv", [
+        "provision_account", "ADMIN002", "--role", "admin", "--name", "Second Admin", "--email", "ADMIN@EXAMPLE.TEST",
+    ])
+
+    with pytest.raises(SystemExit) as failure:
+        provision_account.main()
+    assert failure.value.code == 2
+    with Session(isolated_api_db) as db:
+        assert db.get(AuthAccountTable, "ADMIN002") is None
 
 
 def test_legacy_database_upgrades_and_requires_new_session(tmp_path, monkeypatch):

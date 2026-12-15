@@ -53,6 +53,14 @@ def verify_password(password: str, password_hash: str) -> bool:
     return True
 
 
+def account_ids_for_email(db: Session, email: str) -> list[str]:
+    normalized = email.strip().lower()
+    profiles = db.exec(select(UserTable.user_id, UserTable.email).join(
+        AuthAccountTable, AuthAccountTable.user_id == UserTable.user_id,
+    ))
+    return [user_id for user_id, address in profiles if address.strip().lower() == normalized]
+
+
 def unauthorized() -> HTTPException:
     return HTTPException(
         status_code=401,
