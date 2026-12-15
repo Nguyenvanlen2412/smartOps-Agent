@@ -69,7 +69,7 @@ def _prepare_order_change(payload: dict) -> str:
 
 @tool
 def cancel_order_tool(order_id: str, reason: str = "Customer requested cancellation") -> str:
-    """Prepare cancellation of an order in Pending Payment or Processing for customer confirmation."""
+    """Prepare cancellation of an order in Awaiting Confirmation, Pending Payment, or Processing."""
     return _prepare_order_change({"action": "cancel", "order_id": order_id, "reason": reason})
 
 
@@ -89,13 +89,14 @@ def request_order_return_tool(order_id: str, reason: str, refund_method: str = "
 
 @tool
 def create_order_tool(
-    product_id: str, delivery_address: str,
+    product_id: str, delivery_address: str, contact_phone: str,
     quantity: int = 1, payment: str = "VNPay QR",
 ) -> str:
-    """Prepare checkout for a catalog product ID with server-calculated pricing and stock checks."""
+    """Prepare checkout with a catalog product ID, delivery address, and the customer's delivery phone number."""
     return _prepare_order_change({
         "action": "create",
         "items": [{"product_id": product_id, "quantity": quantity}],
         "payment": payment,
         "delivery_address": delivery_address,
+        "contact_phone": contact_phone,
     })

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { LogOut, Package, ShoppingBag, UserRound, Zap } from 'lucide-react'
+import { Bell, LogOut, Package, ShoppingBag, UserRound, Zap } from 'lucide-react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { AccountPage, OrdersPage } from './account'
-import { ApiError, request, type Product, type Session, useResource } from './api'
+import { AdminOrdersPage } from './admin-orders'
+import { ApiError, request, type Order, type Product, type Session, useResource } from './api'
 import { CartPage, type CartLine } from './cart'
 import { categoryInfo, sortCategories } from './catalog'
 import { ChatWidget } from './chat'
@@ -34,6 +35,10 @@ export default function App() {
   const currentCategory = pathname === '/' ? params.get('category') ?? '' : null
   const currentQuery = pathname === '/' ? params.get('q') ?? '' : ''
   const categories = useResource<string[]>('/products/categories')
+  const staffToken = session?.role === 'admin' ? session.access_token : undefined
+  const queue = useResource<Order[]>(staffToken ? '/orders/admin/pending' : '', staffToken, 30_000)
+  const pendingCount = queue.result?.data.length ?? 0
+  const queueExpired = queue.error instanceof ApiError && queue.error.status === 401
   const availableCategories = sortCategories(categories.result?.data ?? [])
   const cartSize = cart.reduce((count, line) => count + line.quantity, 0)
 
@@ -57,6 +62,10 @@ export default function App() {
   const expire = useCallback((token: string) => {
     setSession((current) => current?.access_token === token ? null : current)
   }, [])
+
+  useEffect(() => {
+    if (staffToken && queueExpired) expire(staffToken)
+  }, [staffToken, queueExpired, expire])
 
   async function signOut() {
     if (!session) return
@@ -93,7 +102,9 @@ export default function App() {
           <Brand />
           <SiteSearch key={currentQuery} currentQuery={currentQuery} />
           <nav className="header-actions" aria-label="Tài khoản và giỏ hàng">
-            <Link to="/don-hang" aria-label="Đơn hàng" aria-current={pathname === '/don-hang' ? 'page' : undefined}><Package aria-hidden="true" size={20} /><span>Đơn hàng</span></Link>
+            {staffToken ? <Link className="staff-queue-nav" to="/quan-ly/don-hang" aria-label={pendingCount ? `${pendingCount} đơn chờ duyệt` : 'Đơn chờ duyệt'} aria-current={pathname === '/quan-ly/don-hang' ? 'page' : undefined}>
+              <Bell aria-hidden="true" size={20} /><span>Đơn chờ duyệt</span>{pendingCount > 0 && <b className="cart-count">{pendingCount}</b>}
+            </Link> : <Link to="/don-hang" aria-label="Đơn hàng" aria-current={pathname === '/don-hang' ? 'page' : undefined}><Package aria-hidden="true" size={20} /><span>Đơn hàng</span></Link>}
             {session
               ? <button onClick={signOut} aria-label="Đăng xuất"><LogOut aria-hidden="true" size={19} /><span>Đăng xuất</span></button>
               : <Link to="/tai-khoan" aria-label="Đăng nhập" aria-current={pathname === '/tai-khoan' ? 'page' : undefined}><UserRound aria-hidden="true" size={20} /><span>Đăng nhập</span></Link>}
@@ -124,7 +135,11 @@ export default function App() {
           if (params.get('next') === 'chat') setChatOpen(true)
         }} />} />
         <Route path="/don-hang" element={<OrdersPage key={orderRevision} session={session} onExpire={expire} />} />
-        <Route path="/gio-hang" element={<CartPage key={session?.access_token ?? 'guest'} cart={cart} session={session} updateQuantity={updateQuantity} onExpire={expire} onOrdered={() => setCart([])} />} />
+        <Route path="/quan-ly/don-hang" element={<AdminOrdersPage key={staffToken} session={session} queue={queue} onExpire={expire} />} />
+        <Route path="/gio-hang" element={<CartPage key={session?.access_token ?? 'guest'} cart={cart} session={session} updateQuantity={updateQuantity} onExpire={expire} onOrdered={() => {
+          setCart([])
+          if (staffToken) queue.retry()
+        }} />} />
         <Route path="*" element={<main id="noi-dung" className="store-container inner-page">
           <PageState title="Trang không tồn tại" />
           <Link to="/" className="button secondary">Về trang chủ</Link>
@@ -133,7 +148,10 @@ export default function App() {
       <footer className="site-footer">
         <div className="store-container footer-main"><Brand /><Link to="/#san-pham">Danh mục sản phẩm</Link></div>
       </footer>
-      <ChatWidget session={session} open={chatOpen} onOpen={setChatOpen} onExpire={expire} onOrderChanged={() => setOrderRevision((value) => value + 1)} />
+      <ChatWidget session={session} open={chatOpen} onOpen={setChatOpen} onExpire={expire} onOrderChanged={() => {
+        setOrderRevision((value) => value + 1)
+        if (staffToken) queue.retry()
+      }} />
     </>
   )
 }

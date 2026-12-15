@@ -67,7 +67,7 @@ def test_customer_order_changes_require_ownership(api_client, method, action, pa
 
 
 @pytest.mark.parametrize(("path", "payload"), [
-    ("/orders", {"items": [{"product_id": "PROD-001", "quantity": 1}], "payment": "COD"}),
+    ("/orders", {"items": [{"product_id": "PROD-001", "quantity": 1}], "payment": "COD", "contact_phone": "0901234567"}),
     ("/tickets", {"issue": "Test issue"}),
 ])
 def test_creation_uses_authenticated_owner(api_client, path, payload):

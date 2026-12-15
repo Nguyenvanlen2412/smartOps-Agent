@@ -4,13 +4,14 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, model_validator
 from sqlalchemy import delete, text
 from sqlmodel import Session, select
 
 from mock_api.auth import (
     CurrentUser,
     DUMMY_PASSWORD_HASH,
+    account_ids_for_email,
     create_access_token,
     hash_password,
     unauthorized,
@@ -55,8 +56,15 @@ class SignupResponse(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    user_id: str = Field(min_length=1, max_length=64)
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)] | None = None
+    user_id: str | None = Field(default=None, min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def validate_identifier(self):
+        if (self.email is None) == (self.user_id is None):
+            raise ValueError("Provide exactly one email or user ID.")
+        return self
 
 
 class LoginResponse(BaseModel):
@@ -95,19 +103,19 @@ def signup(body: SignupRequest, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=LoginResponse)
 def login(body: LoginRequest, response: Response, db: Session = Depends(get_db)):
-    user_id = body.user_id.strip().upper()
-    account = db.get(AuthAccountTable, user_id)
+    account = _login_account(body, db)
     password_hash = account.password_hash if account else DUMMY_PASSWORD_HASH
     if not verify_password(body.password, password_hash) or account is None or not account.is_active:
         raise unauthorized()
+    user_id = account.user_id
 
     # Verify the password before taking SQLite's write lock, then recheck the
     # account so a concurrent reset or disable cannot issue a stale session.
     db.rollback()
     db.exec(text("BEGIN IMMEDIATE"))
-    account = db.get(AuthAccountTable, user_id)
+    account = _login_account(body, db)
     if (
-        account is None or not account.is_active or account.password_hash != password_hash
+        account is None or account.user_id != user_id or not account.is_active or account.password_hash != password_hash
         or db.get(UserTable, user_id) is None
     ):
         raise unauthorized()
@@ -118,6 +126,14 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
     db.commit()
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+def _login_account(body: LoginRequest, db: Session) -> AuthAccountTable | None:
+    if body.email is not None:
+        user_ids = account_ids_for_email(db, body.email)
+        return db.get(AuthAccountTable, user_ids[0]) if len(user_ids) == 1 else None
+    assert body.user_id is not None
+    return db.get(AuthAccountTable, body.user_id.strip().upper())
 
 
 async def _clear_chat_session(request: Request, session_id: str) -> None:

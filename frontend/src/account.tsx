@@ -1,51 +1,52 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { CheckCircle2, Package, UserRound } from 'lucide-react'
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, request, type Order, type Session, useResource } from './api'
-import { formatDate, formatOrderStatus, formatPrice } from './catalog'
+import { awaitingConfirmation, formatDate, formatOrderStatus, formatPrice } from './catalog'
 import { PageState } from './storefront'
 
-function signedInDestination(params: URLSearchParams) {
+function signedInDestination(params: URLSearchParams, role: Session['role'] | undefined) {
   switch (params.get('next')) {
     case 'cart': return '/gio-hang'
     case 'chat': return '/'
-    default: return '/don-hang'
+    default: return role === 'admin' ? '/quan-ly/don-hang' : '/don-hang'
   }
 }
 
 export function AccountPage({ session, onLogin }: { session: Session | null; onLogin: (session: Session) => void }) {
   const [params] = useSearchParams()
   const signup = params.get('mode') === 'signup'
-  const [newUserId, setNewUserId] = useState('')
+  const [registeredEmail, setRegisteredEmail] = useState('')
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const navigate = useNavigate()
-  const destination = signedInDestination(params)
+  const destination = signedInDestination(params, session?.role)
 
   if (session) return <Navigate to={destination} replace />
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const email = String(form.get('email')).trim()
     const password = String(form.get('password'))
     setError('')
     setPending(true)
     try {
       if (signup) {
-        const { data } = await request<{ user_id: string }>('/auth/signup', { body: {
-          name: String(form.get('name')).trim(), email: String(form.get('email')).trim(), password,
+        await request('/auth/signup', { body: {
+          name: String(form.get('name')).trim(), email, password,
         } })
-        setNewUserId(data.user_id)
+        setRegisteredEmail(email)
         const next = new URLSearchParams(params)
         next.delete('mode')
         navigate(`/tai-khoan?${next}`, { replace: true })
       } else {
-        const { data } = await request<Session>('/auth/login', { body: { user_id: String(form.get('user_id')).trim(), password } })
+        const { data } = await request<Session>('/auth/login', { body: { email, password } })
         onLogin(data)
-        navigate(destination, { replace: true })
+        navigate(signedInDestination(params, data.role), { replace: true })
       }
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) setError('Mã khách hàng hoặc mật khẩu không đúng.')
+      if (error instanceof ApiError && error.status === 401) setError('Email hoặc mật khẩu không đúng.')
       else if (error instanceof ApiError && error.status === 409) setError('Không thể đăng ký bằng email này.')
       else if (error instanceof ApiError && error.status === 422) setError('Vui lòng kiểm tra các trường thông tin.')
       else setError('Không thể kết nối với máy chủ. Vui lòng thử lại.')
@@ -63,12 +64,10 @@ export function AccountPage({ session, onLogin }: { session: Session | null; onL
       <section className="account-panel">
         <div className="account-icon"><UserRound aria-hidden="true" size={22} /></div>
         <h1>{signup ? 'Tạo tài khoản' : 'Đăng nhập'}</h1>
-        {!signup && newUserId && <p className="success-note" role="status">Đăng ký thành công. Hãy lưu mã khách hàng <strong>{newUserId}</strong> để đăng nhập.</p>}
-        <form key={signup ? 'signup' : newUserId} className="account-form" onSubmit={submit}>
-          {signup ? <>
-            <label>Họ và tên<input name="name" autoComplete="name" required maxLength={100} /></label>
-            <label>Email<input name="email" type="email" autoComplete="email" required /></label>
-          </> : <label>Mã khách hàng<input name="user_id" defaultValue={newUserId} autoComplete="username" required maxLength={64} /></label>}
+        {!signup && registeredEmail && <p className="success-note" role="status">Đăng ký thành công. Hãy đăng nhập bằng email vừa đăng ký.</p>}
+        <form key={signup ? 'signup' : 'login'} className="account-form" onSubmit={submit}>
+          {signup && <label>Họ và tên<input name="name" autoComplete="name" required maxLength={100} /></label>}
+          <label>Email<input name="email" type="email" autoComplete={signup ? 'email' : 'username'} defaultValue={signup ? '' : registeredEmail} required maxLength={254} /></label>
           <label>Mật khẩu<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'} required minLength={signup ? 12 : 1} maxLength={1024} /></label>
           {signup && <p className="field-note">Mật khẩu tối thiểu 12 ký tự.</p>}
           {error && <p className="error-note" role="alert">{error}</p>}
@@ -82,7 +81,7 @@ export function AccountPage({ session, onLogin }: { session: Session | null; onL
 
 export function OrdersPage({ session, onExpire }: { session: Session | null; onExpire: (token: string) => void }) {
   const token = session?.access_token
-  const orders = useResource<Order[]>(token ? '/orders/me' : '', token)
+  const orders = useResource<Order[]>(token ? '/orders/me' : '', token, 30_000)
   const createdOrder: string | undefined = useLocation().state?.createdOrder
   const expired = orders.error instanceof ApiError && orders.error.status === 401
 
@@ -95,7 +94,7 @@ export function OrdersPage({ session, onExpire }: { session: Session | null; onE
   return (
     <main id="noi-dung" className="store-container inner-page orders-page">
       <h1>Đơn hàng của tôi</h1>
-      {createdOrder && <p className="success-note" role="status"><CheckCircle2 size={20} aria-hidden="true" /> Đã đặt đơn hàng <strong>{createdOrder}</strong>.</p>}
+      {createdOrder && <p className="success-note" role="status"><CheckCircle2 size={20} aria-hidden="true" /> TechShop đã nhận đơn hàng <strong>{createdOrder}</strong>.</p>}
       {orders.error ? <PageState title="Không tải được đơn hàng" message={orders.error.message} retry={orders.retry} />
         : orders.pending ? <PageState title="Đang tải đơn hàng" />
         : orders.result?.data.length ? <div className="orders-list">
@@ -109,28 +108,30 @@ export function OrdersPage({ session, onExpire }: { session: Session | null; onE
   )
 }
 
-function OrderCard({ order }: { order: Order }) {
+export function OrderCard({ order, children }: { order: Order; children?: ReactNode }) {
   return (
     <article className="order-card">
       <div className="order-header">
         <div><h2>{order.order_id}</h2><p>{formatDate(order.order_date)}</p></div>
-        <span className="order-status">{formatOrderStatus(order.status)}</span>
+        <span className={order.status === awaitingConfirmation ? 'order-status order-status-pending' : 'order-status'}>{formatOrderStatus(order.status)}</span>
       </div>
       <ul className="order-items">{order.items.map((item, index) => <li key={index}>
         <span>{item.name} <span className="muted">× {item.quantity}</span></span>
         <span>{formatPrice(item.price_vnd * item.quantity)}</span>
       </li>)}</ul>
       <div className="order-total"><span>Tổng cộng</span><strong>{formatPrice(order.total_vnd)}</strong></div>
-      {(order.tracking_number || order.estimated_delivery || order.delivery_address) && <details>
+      {(order.tracking_number || order.estimated_delivery || order.delivery_address || order.contact_phone) && <details>
         <summary>Thông tin giao hàng</summary>
         <dl className="spec-list">
           {order.tracking_number && <div><dt>Mã vận đơn</dt><dd>{order.tracking_number}</dd></div>}
           {order.carrier && <div><dt>Đơn vị vận chuyển</dt><dd>{order.carrier}</dd></div>}
           {order.delivery_address && <div><dt>Địa chỉ</dt><dd>{order.delivery_address}</dd></div>}
+          {order.contact_phone && <div><dt>Số điện thoại giao hàng</dt><dd>{order.contact_phone}</dd></div>}
           {order.delivered_date ? <div><dt>Đã giao</dt><dd>{formatDate(order.delivered_date)}</dd></div>
             : order.estimated_delivery && <div><dt>Dự kiến giao</dt><dd>{formatDate(order.estimated_delivery)}</dd></div>}
         </dl>
       </details>}
+      {children}
     </article>
   )
 }

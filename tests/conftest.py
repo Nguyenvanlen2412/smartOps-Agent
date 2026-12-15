@@ -23,6 +23,7 @@ def isolated_api_db(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setenv("JWT_SECRET_KEY", "test-only-smartops-signing-key-32-bytes")
+    monkeypatch.setenv("SMTP_HOST", "")
 
     database.init_db()
     with Session(engine) as db:

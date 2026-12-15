@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
 from mock_api.auth import CurrentUser, Principal, require_owner
 from mock_api.database import get_db
-from mock_api.models import UserTable, OrderTable, TicketTable
+from mock_api.models import AWAITING_CONFIRMATION, UserTable, OrderTable, TicketTable
 
 router = APIRouter(
     prefix="/users",
@@ -42,7 +42,8 @@ def get_user_summary(user_id: str, actor: CurrentUser, db: Session = Depends(get
     orders = db.exec(select(OrderTable).where(OrderTable.user_id == user.user_id)).all()
     tickets = db.exec(select(TicketTable).where(TicketTable.user_id == user.user_id)).all()
 
-    active_orders = [o for o in orders if o.status in ["Processing", "In Transit", "Shipped", "Pending Payment", "Delayed"]]
+    active_statuses = {AWAITING_CONFIRMATION, "Processing", "In Transit", "Shipped", "Pending Payment", "Delayed"}
+    active_orders = [o for o in orders if o.status in active_statuses]
     open_tickets = [t for t in tickets if t.status in ["open", "In Progress"]]
 
     return {

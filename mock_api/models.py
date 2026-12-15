@@ -5,6 +5,8 @@ from sqlalchemy import true
 from sqlmodel import SQLModel, Field, Relationship
 from typing import Optional, List
 
+AWAITING_CONFIRMATION = "Awaiting Confirmation"
+
 
 class UserTable(SQLModel, table=True):
     __tablename__ = "users"
@@ -89,6 +91,7 @@ class OrderTable(SQLModel, table=True):
     carrier: Optional[str] = None
     tracking_number: Optional[str] = None
     delivery_address: Optional[str] = None
+    contact_phone: str | None = None
     note: Optional[str] = None
     return_reason: Optional[str] = None
     return_status: Optional[str] = None
@@ -100,6 +103,14 @@ class OrderTable(SQLModel, table=True):
     items: List[OrderItemTable] = Relationship(
         back_populates="order", sa_relationship_kwargs={"cascade": "all, delete-orphan"}
     )
+
+
+class OrderReceiptTable(SQLModel, table=True):
+    __tablename__ = "order_receipts"
+
+    order_id: str = Field(primary_key=True, foreign_key="orders.order_id")
+    next_attempt_at: int = Field(default=0, index=True)
+    sent_at: int | None = None
 
 
 class TransactionTable(SQLModel, table=True):

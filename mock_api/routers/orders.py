@@ -1,20 +1,23 @@
 import hashlib
 import json
 import random
+import re
 import secrets
 import time
 from collections import Counter
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Optional, List
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints, field_validator
 from sqlalchemy import delete, text
 from sqlmodel import Session, select
 
-from mock_api.auth import CurrentUser, Principal, require_owner, unauthorized
+from mock_api.auth import CurrentUser, Principal, require_admin, require_owner, unauthorized
 from mock_api.database import get_db
-from mock_api.models import AuthSessionTable, OrderActionTable, OrderTable, OrderItemTable, ProductTable
+from mock_api.models import (
+    AWAITING_CONFIRMATION, AuthSessionTable, OrderActionTable, OrderItemTable, OrderReceiptTable, OrderTable, ProductTable,
+)
 
 
 class CreateOrderItem(BaseModel):
@@ -29,9 +32,18 @@ class CreateOrderRequest(BaseModel):
 
     items: List[CreateOrderItem] = Field(min_length=1)
     payment: str
+    contact_phone: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=32)]
     delivery_address: Optional[str] = None
     note: Optional[str] = None
     user_id: Optional[str] = None
+
+    @field_validator("contact_phone")
+    @classmethod
+    def normalize_contact_phone(cls, value: str) -> str:
+        number = re.sub(r"[ .()-]", "", value)
+        if not re.fullmatch(r"\+?[0-9]{8,15}", number):
+            raise ValueError("Enter a delivery phone number with 8 to 15 digits and an optional leading +.")
+        return number
 
 
 class CancelOrderRequest(BaseModel):
@@ -113,6 +125,7 @@ def format_order(order: OrderTable) -> dict:
         "carrier": order.carrier,
         "tracking_number": order.tracking_number,
         "delivery_address": order.delivery_address,
+        "contact_phone": order.contact_phone,
         "note": order.note,
         "return_reason": order.return_reason,
         "return_status": order.return_status,
@@ -165,19 +178,15 @@ def _create_order(
             break
 
     today_str = datetime.now().strftime("%Y-%m-%d")
-    eta_str = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d")
-
     new_order = OrderTable(
         order_id=order_id,
         customer=actor.name,
         user_id=actor.user_id,
-        status="Processing",
+        status=AWAITING_CONFIRMATION,
         payment=body.payment,
         order_date=today_str,
-        estimated_delivery=eta_str,
-        carrier="Giao Hang Nhanh (GHN)",
-        tracking_number=f"GHN-{random.randint(10000000, 99999999)}",
         delivery_address=body.delivery_address,
+        contact_phone=body.contact_phone,
         note=body.note
     )
     db.add(new_order)
@@ -203,9 +212,37 @@ def list_user_orders(user_id: str, actor: CurrentUser, db: Session = Depends(get
     return [format_order(o) for o in orders]
 
 
-@router.get("/me", summary="Get orders for the signed-in customer")
+@router.get("/me", summary="Get orders for the signed-in customer", dependencies=[private_response])
 def list_my_orders(actor: CurrentUser, db: Session = Depends(get_db)):
     return list_user_orders(actor.user_id, actor, db)
+
+
+@router.get(
+    "/admin/pending", summary="List orders awaiting staff approval", dependencies=[Depends(require_admin), private_response],
+)
+def list_pending_orders(db: Session = Depends(get_db)):
+    statement = select(OrderTable).where(OrderTable.status == AWAITING_CONFIRMATION)
+    orders = db.exec(statement.order_by(OrderTable.order_date, OrderTable.order_id)).all()
+    return [format_order(order) for order in orders]
+
+
+@router.post(
+    "/admin/{order_id}/approve", summary="Approve a new order", dependencies=[Depends(require_admin), private_response],
+)
+def approve_order(order_id: str, db: Session = Depends(get_db)):
+    db.exec(text("BEGIN IMMEDIATE"))
+    order = db.get(OrderTable, order_id.strip().upper())
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found.")
+    if order.status == "Processing":
+        return format_order(order)
+    if order.status != AWAITING_CONFIRMATION:
+        raise HTTPException(status_code=409, detail="This order is no longer awaiting staff approval.")
+
+    order.status = "Processing"
+    result = format_order(order)
+    db.commit()
+    return result
 
 
 def _get_accessible_order(
@@ -219,7 +256,7 @@ def _get_accessible_order(
     return order
 
 
-@router.get("/{order_id}", summary="Get order details by ID")
+@router.get("/{order_id}", summary="Get order details by ID", dependencies=[private_response])
 def get_order(order_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
     return format_order(_get_accessible_order(order_id, actor, db, allow_admin=True))
 
@@ -238,7 +275,7 @@ def _validate_action(
         or (isinstance(action, UpdateAddressAction) and order.delivery_address != preview.expected_address)
     ):
         raise HTTPException(status_code=409, detail="The order changed. Prepare a new preview.")
-    if isinstance(action, CancelOrderAction) and order.status not in {"Pending Payment", "Processing"}:
+    if isinstance(action, CancelOrderAction) and order.status not in {AWAITING_CONFIRMATION, "Pending Payment", "Processing"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Order '{order.order_id}' cannot be cancelled as its current status is '{order.status}'.",
@@ -300,7 +337,9 @@ def preview_order_action(body: OrderActionRequest, actor: CurrentUser, db: Sessi
 
 
 @actions_router.post("/{action_id}/confirm")
-def confirm_order_action(action_id: str, body: ConfirmOrderAction, actor: CurrentUser, db: Session = Depends(get_db)):
+def confirm_order_action(
+    action_id: str, body: ConfirmOrderAction, request: Request, actor: CurrentUser, db: Session = Depends(get_db),
+):
     # Lock validation, order writes and recording the result into one transaction.
     db.exec(text("BEGIN IMMEDIATE"))
     now = int(time.time())
@@ -321,8 +360,8 @@ def confirm_order_action(action_id: str, body: ConfirmOrderAction, actor: Curren
 
     payload = json.loads(preview.payload_json)
     quote = payload.pop("checkout_quote", None)
-    if payload["action"] == "create" and quote is None:
-        raise HTTPException(status_code=409, detail="Prepare a new preview using catalog product IDs.")
+    if payload["action"] == "create" and (quote is None or not payload.get("contact_phone")):
+        raise HTTPException(status_code=409, detail="Prepare a new checkout preview with catalog IDs and a delivery phone number.")
     action = OrderActionRequest.model_validate(payload).root
     order = _validate_action(action, actor, db, preview)
     if isinstance(action, CreateOrderAction):
@@ -330,6 +369,9 @@ def confirm_order_action(action_id: str, body: ConfirmOrderAction, actor: Curren
         if _checkout_lines(products) != quote:
             raise HTTPException(status_code=409, detail="The catalog changed. Prepare a new checkout preview.")
         order = _create_order(action, actor, db, products)
+        if request.app.state.order_email_settings is not None:
+            db.flush()
+            db.add(OrderReceiptTable(order_id=order.order_id))
     elif isinstance(action, CancelOrderAction):
         order.status = "Cancelled"
         order.cancellation_reason = action.reason

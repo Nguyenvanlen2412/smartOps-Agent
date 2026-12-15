@@ -207,7 +207,7 @@ The API will be running at `http://127.0.0.1:8000`. Access the interactive Swagg
 
 ### 7. Run the SmartOps Agent CLI
 
-For a new customer, use `POST /auth/signup` in Swagger (`/docs`) with `name`, `email`, and a password of at least 12 characters. Save the `user_id` from the `201 Created` response and use it to sign in with that password.
+For a new customer, sign up in the storefront or use `POST /auth/signup` in Swagger (`/docs`) with `name`, `email`, and a password of at least 12 characters. The storefront signs in with the registered email and password. Use the returned `user_id` for the CLI.
 
 For existing seeded customers and staff, provision logins in a terminal on the backend machine. Both commands prompt for a password.
 
@@ -250,11 +250,27 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. The storefront calls FastAPI at `http://127.0.0.1:8000` through the `/api` proxy. Set `TECHSHOP_API_TARGET` in `frontend/.env.local` to point the local proxy elsewhere. The catalog, accounts, mock checkout, and orders use the existing API. The cart is kept in the browser tab. Checkout accepts a delivery address and creates a test order with cash on delivery.
+Open the local URL printed by Vite. The storefront calls FastAPI at `http://127.0.0.1:8000` through the `/api` proxy. Set `TECHSHOP_API_TARGET` in `frontend/.env.local` to point the local proxy elsewhere. The catalog, accounts, mock checkout, and orders use the existing API. The cart is kept in the browser tab. Cart and chat checkout collect a delivery address and contact phone number for each order.
 
 Run `npm run build` from `frontend/` to type-check and build the storefront. For static hosting, route `/api` to FastAPI or set `VITE_API_BASE_URL` at build time, and configure the host to serve `index.html` for storefront routes.
 
 To use the assistant, configure `GOOGLE_API_KEY` on the backend and index the FAQ and policy documents as shown above. Open **Trợ lý TechShop** in the storefront and sign in. The chat panel stays open as you browse, and closing it keeps the visible messages until you reload or sign out. Review order changes in the chat and select **Xác nhận** to apply them.
+
+### Order approval and email receipts
+
+New orders from chat and the cart appear as **Chờ xác nhận** in the customer's order history. Sign in with an admin account to see the pending-order count and select **Duyệt đơn** to move an order to **Đang xử lý**. The queue refreshes every 30 seconds. New orders start without shipping details until a shipment is arranged.
+
+To send order receipt emails for new checkouts, configure an SMTP sender in the backend `.env` and restart FastAPI.
+
+```dotenv
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_FROM=orders@example.com
+SMTP_USERNAME=your-smtp-user
+SMTP_PASSWORD=your-smtp-password
+```
+
+The worker uses STARTTLS by default and implicit TLS on port 465. Leave both credential variables empty for a relay that accepts unauthenticated TLS connections. Once configured, checkout saves one receipt to the delivery queue in the same transaction as the order. Delivery runs in the background and retries failed attempts. The receipt acknowledges that TechShop received the order.
 
 ### Storefront artwork
 
@@ -297,7 +313,7 @@ Agent: Tôi đã kiểm tra đơn hàng VN1027 (Sony WH-1000XM5) và tạo yêu 
 
 ## 🔌 API Endpoints Reference
 
-Sign in with `POST /auth/login` using a JSON body with `user_id` and `password`. Send the returned `access_token` in the `Authorization: Bearer <token>` header. Customers access their own records. Admins can read customer records and handle staff-only ticket updates and simulated notifications. Order changes require ownership. The product catalog is public.
+Sign in with `POST /auth/login` using a JSON body with `email` and `password`. The CLI provides `user_id` in place of `email`. Send the returned `access_token` in the `Authorization: Bearer <token>` header. Customers access their own records. Admins can read customer records and handle staff-only ticket updates and simulated notifications. Order changes require ownership. The product catalog is public.
 
 | Category | Method | Endpoint | Description |
 |---|---|---|---|
@@ -371,11 +387,12 @@ For checkout, send catalog product IDs and positive integer quantities. For exam
 {
   "items": [{"product_id": "PROD-002", "quantity": 2}],
   "payment": "VNPay QR",
-  "delivery_address": "123 Test Street, Hanoi"
+  "delivery_address": "123 Test Street, Hanoi",
+  "contact_phone": "+84 90 123 4567"
 }
 ```
 
-The preview shows catalog names, unit prices, and the total in VND. Confirmation rechecks the quote and availability, then saves the order and deducts stock together. A changed quote or stock shortage returns `409 Conflict`. Confirming cancellation restores stock for catalog-backed orders. Order details retain the name and unit price recorded at checkout.
+The contact phone number is required at checkout and accepts 8 to 15 digits, an optional leading `+`, and common formatting separators. The preview shows the contact number, catalog names, unit prices, and the total in VND. Confirmation rechecks the quote and availability, then saves the order and deducts stock together. A changed quote or stock shortage returns `409 Conflict`. Confirming cancellation restores stock for catalog-backed orders. Order details retain the name and unit price recorded at checkout.
 
 ---
 

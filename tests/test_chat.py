@@ -118,6 +118,31 @@ def test_chat_order_preview_requires_separate_confirmation(api_client):
     assert confirmed.json()["delivery_address"] == "42 Chat Street"
 
 
+def test_chat_checkout_preserves_supplied_phone_in_preview_and_order(api_client):
+    headers = sign_in(api_client, OWNER_ID)
+    model = RecordingChatModel(responses=[
+        AIMessage(content="What phone number should we use for delivery?"),
+        AIMessage(content="", tool_calls=[{
+            "name": "create_order_tool", "id": "checkout",
+            "args": {"product_id": "PROD-002", "delivery_address": "42 Chat Street", "contact_phone": "+84 90 123 4567"},
+        }]),
+        AIMessage(content="Please review the order and confirm."),
+    ])
+
+    with patch("agent.agent.ChatGoogleGenerativeAI", return_value=model):
+        initial = api_client.post("/chat", headers=headers, json={"message": "Buy the Logitech mouse for 42 Chat Street."})
+        assert initial.status_code == 200
+        assert initial.json()["order_previews"] == []
+        completed = api_client.post("/chat", headers=headers, json={"message": "+84 90 123 4567"})
+        assert completed.status_code == 200
+        preview, = completed.json()["order_previews"]
+        assert preview["change"]["contact_phone"] == "+84901234567"
+
+    confirmed = confirm_order_preview(api_client, headers, preview)
+    assert confirmed.status_code == 200
+    assert confirmed.json()["contact_phone"] == "+84901234567"
+
+
 def test_chat_returns_generic_error_when_provider_unavailable(api_client):
     headers = sign_in(api_client, OWNER_ID)
     with patch("agent.agent.ChatGoogleGenerativeAI", side_effect=RuntimeError("private provider configuration")):

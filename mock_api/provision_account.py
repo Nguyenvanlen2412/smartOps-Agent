@@ -4,7 +4,7 @@ from getpass import getpass
 from sqlalchemy import delete, text
 from sqlmodel import Session
 
-from mock_api.auth import hash_password
+from mock_api.auth import account_ids_for_email, hash_password
 from mock_api.database import engine, init_db
 from mock_api.models import AuthAccountTable, AuthSessionTable, Role, UserTable
 from mock_api.seed import seed_initial_data
@@ -79,13 +79,19 @@ def main():
     init_db()
     with Session(engine) as db:
         seed_initial_data(db)
+        db.rollback()
+        db.exec(text("BEGIN IMMEDIATE"))
         if db.get(AuthAccountTable, user_id):
             parser.error(f"A login account already exists for {user_id}.")
-        if db.get(UserTable, user_id) is None:
-            if not args.name or not args.email:
+        profile = db.get(UserTable, user_id)
+        if profile is None:
+            if not args.name or not args.email or not args.email.strip():
                 parser.error("A new profile requires both --name and --email.")
-            db.add(UserTable(user_id=user_id, name=args.name, email=args.email))
+            profile = UserTable(user_id=user_id, name=args.name, email=args.email.strip().lower())
+            db.add(profile)
             db.flush()
+        if account_ids_for_email(db, profile.email):
+            parser.error("A login account already uses this email.")
         db.add(AuthAccountTable(
             user_id=user_id, role=role, password_hash=password_hash,
         ))

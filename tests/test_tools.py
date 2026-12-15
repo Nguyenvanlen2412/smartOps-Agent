@@ -206,12 +206,14 @@ class TestExpandedEcomTools:
         assert all(secret not in result for secret in preview.values())
 
     @patch("agent.tools.order_tool.api_request")
-    def test_create_order_tool_sends_catalog_product_id_and_quantity(self, mock_post):
+    def test_create_order_tool_sends_catalog_product_id_quantity_and_phone(self, mock_post):
         mock_post.return_value = MagicMock(status_code=201, json=lambda: {})
-        create_order_tool.invoke({"product_id": "PROD-002", "quantity": 2, "delivery_address": "Test address"})
+        create_order_tool.invoke({
+            "product_id": "PROD-002", "quantity": 2, "delivery_address": "Test address", "contact_phone": "0901234567",
+        })
         mock_post.assert_called_once_with("POST", "/order-actions/preview", json={
             "action": "create", "items": [{"product_id": "PROD-002", "quantity": 2}],
-            "payment": "VNPay QR", "delivery_address": "Test address",
+            "payment": "VNPay QR", "delivery_address": "Test address", "contact_phone": "0901234567",
         })
 
     @patch("agent.tools.ticket_tool.api_request")

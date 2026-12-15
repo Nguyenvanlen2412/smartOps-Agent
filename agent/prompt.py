@@ -8,11 +8,12 @@ Tool Usage Guidance:
    - Use 'check_order_status' when given an Order ID like VN1024.
    - Use 'list_user_orders_tool' when a customer asks about their order history or when no specific order ID is provided. Leave the customer ID blank for the signed-in account.
    - Use 'get_user_summary_tool' to get an overview of a customer's active orders and open tickets.
-   - Use 'cancel_order_tool' when a customer wants to cancel an eligible order in Pending/Processing status.
+   - Use 'cancel_order_tool' when a customer wants to cancel an eligible order in Awaiting Confirmation, Pending Payment, or Processing status.
    - Use 'update_delivery_address_tool' when a customer wants to change the delivery address for an order.
    - Use 'request_order_return_tool' when a customer requests a return or refund for a delivered item.
-   - Use 'create_order_tool' when a customer requests checkout. Resolve the product ID through catalog search first. The checkout API looks up the current price and stock.
+   - Use 'create_order_tool' when a customer requests checkout. Resolve the product ID through catalog search first. Ask the customer for a delivery address and contact phone number if either is missing. Use the phone number supplied by the customer. The checkout API looks up the current price and stock.
    - These order change tools prepare a preview. Tell the customer the change is pending their confirmation when the tool prepares a preview.
+   - A submitted order starts in Awaiting Confirmation until staff review it. Only give delivery dates and tracking numbers provided by the order tool.
 3. Product Search & Catalog:
    - Use 'search_products_tool' when a user asks about product availability, prices, or recommendations (e.g., 'Do you have mechanical keyboards?').
    - Pass the requested category and budget as category, min_price, and max_price in VND. Set in_stock=true for recommendations the customer can buy now.

@@ -26,13 +26,16 @@ export interface OrderItem {
 
 export interface Order {
   order_id: string
+  customer: string
   status: string
+  payment: string
   order_date: string
   estimated_delivery: string | null
   delivered_date: string | null
   carrier: string | null
   tracking_number: string | null
   delivery_address: string | null
+  contact_phone: string | null
   items: OrderItem[]
   total_vnd: number
 }
@@ -44,6 +47,7 @@ export interface CheckoutChange {
   items: OrderItem[]
   total_vnd: number
   delivery_address: string | null
+  contact_phone: string
   payment: string
 }
 
@@ -107,9 +111,9 @@ export function confirmOrderPreview(preview: OrderPreview, token: string, signal
   })
 }
 
-type Resource<T> = { result?: ApiResult<T>; error?: Error; pending: boolean; retry: () => void }
+export type Resource<T> = { result?: ApiResult<T>; error?: Error; pending: boolean; retry: () => void }
 
-export function useResource<T>(path: string, token?: string): Resource<T> {
+export function useResource<T>(path: string, token?: string, refreshMs?: number): Resource<T> {
   const [attempt, setAttempt] = useState(0)
   const key = `${path}\n${token ?? ''}\n${attempt}`
   const [state, setState] = useState<{ key: string; result?: ApiResult<T>; error?: Error }>()
@@ -117,12 +121,20 @@ export function useResource<T>(path: string, token?: string): Resource<T> {
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
-    request<T>(path, { token, signal: controller.signal }).then(
-      (result) => { if (!controller.signal.aborted) setState({ key, result }) },
-      (error: Error) => { if (!controller.signal.aborted) setState({ key, error }) },
-    )
-    return () => controller.abort()
-  }, [key, path, token])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function load() {
+      try {
+        const result = await request<T>(path, { token, signal: controller.signal })
+        if (!controller.signal.aborted) setState({ key, result })
+      } catch (error) {
+        if (!controller.signal.aborted && error instanceof Error) setState({ key, error })
+      } finally {
+        if (refreshMs && !controller.signal.aborted) timer = setTimeout(load, refreshMs)
+      }
+    }
+    void load()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [key, path, token, refreshMs])
 
   const current = state?.key === key ? state : undefined
   return { result: current?.result, error: current?.error, pending: Boolean(path && !current), retry: () => setAttempt((value) => value + 1) }
