@@ -2,7 +2,15 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, confirmOrderPreview, request, type CheckoutChange, type OrderPreview, type Product, type Session } from './api'
-import { formatPrice } from './catalog'
+import {
+  calculateShippingFee,
+  formatPaymentMethod,
+  formatPrice,
+  formatShippingMethod,
+  PAYMENT_METHODS,
+  SHIPPING_OPTIONS,
+  type ShippingMethod,
+} from './catalog'
 import { ProductImage } from './storefront'
 
 export type CartLine = { product: Product; quantity: number }
@@ -18,12 +26,17 @@ type CartProps = {
 export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }: CartProps) {
   const [address, setAddress] = useState('')
   const [contactPhone, setContactPhone] = useState('')
+  const [shippingMethod, setShippingMethod] = useState<ShippingMethod>('Standard')
+  const [payment, setPayment] = useState(PAYMENT_METHODS[0].value)
+  const [note, setNote] = useState('')
   const [preview, setPreview] = useState<OrderPreview<CheckoutChange>>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pendingRequest = useRef<AbortController | null>(null)
   const navigate = useNavigate()
-  const total = cart.reduce((sum, { product, quantity }) => sum + product.price_vnd * quantity, 0)
+  const subtotal = cart.reduce((sum, { product, quantity }) => sum + product.price_vnd * quantity, 0)
+  const shippingFee = calculateShippingFee(subtotal, shippingMethod)
+  const total = subtotal + shippingFee
 
   useEffect(() => () => pendingRequest.current?.abort(), [])
 
@@ -47,12 +60,15 @@ export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }:
         onOrdered()
         navigate('/don-hang', { replace: true, state: { createdOrder: data.order_id } })
       } else {
-        const { data } = await request<OrderPreview<CheckoutChange>>('/orders', { token, signal, body: {
+        const body: Record<string, unknown> = {
           items: cart.map(({ product, quantity }) => ({ product_id: product.product_id, quantity })),
-          payment: 'Cash on Delivery (COD)',
+          payment,
+          shipping_method: shippingMethod,
           delivery_address: address.trim(),
           contact_phone: contactPhone.trim(),
-        } })
+        }
+        if (note.trim()) body.note = note.trim()
+        const { data } = await request<OrderPreview<CheckoutChange>>('/orders', { token, signal, body })
         if (!signal.aborted) setPreview(data)
       }
     } catch (error) {
@@ -72,6 +88,10 @@ export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }:
       if (!signal.aborted) setBusy(false)
     }
   }
+
+  const displayedSubtotal = preview?.change.subtotal_vnd ?? subtotal
+  const displayedShippingFee = preview?.change.shipping_fee_vnd ?? shippingFee
+  const displayedTotal = preview?.change.total_vnd ?? total
 
   return (
     <main id="noi-dung" className="store-container inner-page cart-page">
@@ -97,14 +117,43 @@ export function CartPage({ cart, session, updateQuantity, onExpire, onOrdered }:
           <h2>{preview ? 'Xác nhận đơn hàng' : 'Thông tin đặt hàng'}</h2>
           {preview ? <>
             <ul className="order-items">{preview.change.items.map((item, index) => <li key={index}><span>{item.name} × {item.quantity}</span><span>{formatPrice(item.price_vnd * item.quantity)}</span></li>)}</ul>
-            <p className="checkout-address">{preview.change.delivery_address}</p>
-            <p className="checkout-address">Số điện thoại giao hàng <strong>{preview.change.contact_phone}</strong></p>
+            <dl className="spec-list checkout-summary">
+              <div><dt>Địa chỉ giao</dt><dd>{preview.change.delivery_address}</dd></div>
+              <div><dt>Số điện thoại</dt><dd>{preview.change.contact_phone}</dd></div>
+              <div><dt>Vận chuyển</dt><dd>{formatShippingMethod(preview.change.shipping_method)}</dd></div>
+              <div><dt>Thanh toán</dt><dd>{formatPaymentMethod(preview.change.payment)}</dd></div>
+              {preview.change.note && <div><dt>Ghi chú</dt><dd>{preview.change.note}</dd></div>}
+            </dl>
           </> : session && <>
-            <label>Địa chỉ giao hàng<input name="address" autoComplete="street-address" required maxLength={300} value={address} onChange={(event) => setAddress(event.target.value)} /></label>
-            <label>Số điện thoại giao hàng<input type="tel" name="contact_phone" autoComplete="tel" required maxLength={32} value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} /></label>
+            <label>Địa chỉ giao hàng<input name="address" autoComplete="street-address" required maxLength={300} placeholder="Số nhà, đường, quận/huyện, tỉnh/thành phố" value={address} onChange={(event) => setAddress(event.target.value)} /></label>
+            <label>Số điện thoại giao hàng<input type="tel" name="contact_phone" autoComplete="tel" required maxLength={32} placeholder="0901 234 567" value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} /></label>
+            <fieldset className="option-group">
+              <legend>Hình thức vận chuyển</legend>
+              {SHIPPING_OPTIONS.map((option) => {
+                const fee = calculateShippingFee(subtotal, option.value)
+                return <label key={option.value} className={shippingMethod === option.value ? 'option-card selected' : 'option-card'}>
+                  <input type="radio" name="shipping_method" value={option.value} checked={shippingMethod === option.value} onChange={() => setShippingMethod(option.value)} />
+                  <span className="option-body">
+                    <strong>{option.label}</strong>
+                    <small>{option.eta}</small>
+                  </span>
+                  <span className="option-price">{fee === 0 ? 'Miễn phí' : formatPrice(fee)}</span>
+                </label>
+              })}
+            </fieldset>
+            <label>
+              Phương thức thanh toán
+              <select name="payment" value={payment} onChange={(event) => setPayment(event.target.value)}>
+                {PAYMENT_METHODS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </label>
+            <label>Ghi chú giao hàng (không bắt buộc)<input name="note" maxLength={300} placeholder="Ví dụ: Giao giờ hành chính" value={note} onChange={(event) => setNote(event.target.value)} /></label>
           </>}
-          <p className="field-note">Đơn hàng thử nghiệm · Thanh toán khi nhận hàng</p>
-          <div className="order-total"><span>{preview ? 'Tổng cộng' : 'Tạm tính'}</span><strong>{formatPrice(preview?.change.total_vnd ?? total)}</strong></div>
+          <div className="checkout-totals">
+            <div className="order-subtotal"><span>Tạm tính</span><span>{formatPrice(displayedSubtotal)}</span></div>
+            <div className="order-subtotal"><span>Phí vận chuyển</span><span>{displayedShippingFee === 0 ? 'Miễn phí' : formatPrice(displayedShippingFee)}</span></div>
+            <div className="order-total"><span>Tổng cộng</span><strong>{formatPrice(displayedTotal)}</strong></div>
+          </div>
           {error && <p className="error-note" role="alert">{error}</p>}
           {session ? <>
             <button className="button primary" disabled={busy}>{busy ? 'Đang xử lý…' : preview ? 'Xác nhận đặt hàng' : 'Kiểm tra đơn hàng'}</button>

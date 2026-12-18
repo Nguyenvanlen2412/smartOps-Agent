@@ -1,30 +1,19 @@
 import { useState, type FormEvent } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Package, Search, ShoppingBag, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Package, RotateCcw, Search, ShoppingBag, SlidersHorizontal } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, type Product, useResource } from './api'
-import { categoryInfo, formatPrice } from './catalog'
+import { categoryInfo, formatPrice, PRICE_RANGES } from './catalog'
 
 const PAGE_SIZE = 8
-const images = new Map([
-  ['Samsung Galaxy A55 5G', 0],
-  ['Logitech MX Master 3S', 1],
-  ['MacBook Air M3 13-inch', 2],
-  ['Sony WH-1000XM5 Headphones', 3],
-  ['Xiaomi Smart Band 9', 4],
-  ['ASUS ROG Zephyrus G14', 5],
-  ['Keychron Q1 Pro Mechanical Keyboard', 6],
-  ['iPad Air M2 11-inch', 7],
-])
 
 export function ProductImage({ product }: { product: Product }) {
-  const index = images.get(product.name)
   const Icon = categoryInfo(product.category).icon
 
   return (
     <div className="product-image">
-      {index === undefined
-        ? <Icon aria-hidden="true" size={54} strokeWidth={1.3} />
-        : <img src={`/media/product-${index + 1}.webp`} alt="" loading="lazy" />}
+      {product.image_url
+        ? <img src={product.image_url} alt="" loading="lazy" />
+        : <Icon aria-hidden="true" size={54} strokeWidth={1.3} />}
     </div>
   )
 }
@@ -83,15 +72,20 @@ export function CatalogPage() {
   const category = params.get('category') ?? ''
   const query = params.get('q')?.trim() ?? ''
   const sort = params.get('sort') ?? ''
+  const priceRange = params.get('price') ?? ''
   const stockOnly = params.get('stock') === '1'
   const requestedPage = Number(params.get('page'))
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 100_000) : 1
+  const selectedPrice = PRICE_RANGES.find((range) => range.value === priceRange)
   const apiParams = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE) })
   if (category) apiParams.set('category', category)
   if (query) apiParams.set('query', query)
+  if (selectedPrice?.min !== undefined) apiParams.set('min_price', String(selectedPrice.min))
+  if (selectedPrice?.max !== undefined) apiParams.set('max_price', String(selectedPrice.max))
   if (sort === 'price_asc' || sort === 'price_desc') apiParams.set('sort', sort)
   if (stockOnly) apiParams.set('in_stock', 'true')
 
+  const hasFilters = Boolean(category || query || selectedPrice?.value || stockOnly || sort)
   const products = useResource<Product[]>(`/products?${apiParams}`)
   const items = products.result?.data ?? []
   const total = Number(products.result?.response.headers.get('X-Total-Count') ?? items.length)
@@ -103,6 +97,10 @@ export function CatalogPage() {
     if (value) next.set(key, value)
     else next.delete(key)
     setParams(next, { preventScrollReset: true })
+  }
+
+  function clearFilters() {
+    setParams(new URLSearchParams(), { preventScrollReset: true })
   }
 
   function goToPage(number: number) {
@@ -139,6 +137,12 @@ export function CatalogPage() {
               <input type="checkbox" checked={stockOnly} onChange={(event) => changeFilter('stock', event.target.checked ? '1' : '')} />
               Còn hàng
             </label>
+            <label className="sort-filter price-filter">
+              <select aria-label="Lọc theo khoảng giá" value={selectedPrice?.value ?? ''} onChange={(event) => changeFilter('price', event.target.value)}>
+                {PRICE_RANGES.map((range) => <option key={range.value} value={range.value}>{range.label}</option>)}
+              </select>
+              <ChevronDown aria-hidden="true" size={16} />
+            </label>
             <label className="sort-filter">
               <SlidersHorizontal aria-hidden="true" size={16} />
               <select aria-label="Sắp xếp sản phẩm" value={sort} onChange={(event) => changeFilter('sort', event.target.value)}>
@@ -148,6 +152,7 @@ export function CatalogPage() {
               </select>
               <ChevronDown aria-hidden="true" size={16} />
             </label>
+            {hasFilters && <button type="button" className="filter-reset" onClick={clearFilters}><RotateCcw size={15} aria-hidden="true" /> Xóa lọc</button>}
           </div>
         </div>
 
@@ -172,6 +177,10 @@ export function ProductPage({ addToCart }: { addToCart: (product: Product) => bo
   const { productId = '' } = useParams()
   const result = useResource<Product>(`/products/${encodeURIComponent(productId)}`)
   const product = result.result?.data
+  const related = useResource<Product[]>(
+    product ? `/products?${new URLSearchParams({ category: product.category, limit: '5' })}` : '',
+  )
+  const relatedItems = (related.result?.data ?? []).filter((item) => item.product_id !== product?.product_id).slice(0, 4)
 
   return (
     <main id="noi-dung" className="store-container inner-page">
@@ -179,7 +188,13 @@ export function ProductPage({ addToCart }: { addToCart: (product: Product) => bo
         <Link to="/">Trang chủ</Link><ChevronRight size={14} aria-hidden="true" />
         <Link to={product ? `/?${new URLSearchParams({ category: product.category })}#san-pham` : '/#san-pham'}>{product ? categoryInfo(product.category).label : 'Sản phẩm'}</Link>
       </nav>
-      {product ? <ProductDetails key={product.product_id} product={product} addToCart={addToCart} />
+      {product ? <>
+        <ProductDetails key={product.product_id} product={product} addToCart={addToCart} />
+        {relatedItems.length > 0 && <section className="related-section" aria-labelledby="related-title">
+          <h2 id="related-title">Sản phẩm tương tự</h2>
+          <div className="product-grid">{relatedItems.map((item) => <ProductCard key={item.product_id} product={item} />)}</div>
+        </section>}
+      </>
         : result.error instanceof ApiError && result.error.status === 404 ? <PageState title="Sản phẩm không tồn tại" />
         : result.error ? <PageState title="Không tải được sản phẩm" message={result.error.message} retry={result.retry} />
         : <PageState title="Đang tải sản phẩm" />}
@@ -189,11 +204,16 @@ export function ProductPage({ addToCart }: { addToCart: (product: Product) => bo
 
 function ProductDetails({ product, addToCart }: { product: Product; addToCart: (product: Product) => boolean }) {
   const [feedback, setFeedback] = useState('')
+  const stockLabel = product.stock_quantity > 5
+    ? `Còn hàng (${product.stock_quantity} sản phẩm)`
+    : product.stock_quantity > 0
+      ? `Sắp hết hàng (chỉ còn ${product.stock_quantity})`
+      : 'Hết hàng'
   return (
     <div className="product-detail">
       <div>
         <ProductImage product={product} />
-        {images.has(product.name) && <p className="image-note">Ảnh minh họa</p>}
+        {product.image_url && <p className="image-note">Ảnh minh họa</p>}
       </div>
       <section className="product-summary">
         <span className="product-category">{categoryInfo(product.category).label}</span>
@@ -202,8 +222,8 @@ function ProductDetails({ product, addToCart }: { product: Product; addToCart: (
         {product.description && <p className="summary-description">{product.description}</p>}
         <dl className="spec-list">
           <div><dt>Mã sản phẩm</dt><dd>{product.product_id}</dd></div>
-          <div><dt>Tình trạng</dt><dd>{product.stock_quantity > 0 ? 'Còn hàng' : 'Hết hàng'}</dd></div>
-          {product.warranty_months !== null && <div><dt>Bảo hành</dt><dd>{product.warranty_months} tháng</dd></div>}
+          <div><dt>Tình trạng</dt><dd className={product.stock_quantity > 0 ? 'in-stock' : 'muted'}>{stockLabel}</dd></div>
+          {product.warranty_months !== null && <div><dt>Bảo hành</dt><dd>{product.warranty_months} tháng chính hãng</dd></div>}
         </dl>
         <div className="product-buttons">
           <button className="button primary" disabled={product.stock_quantity < 1} onClick={() => setFeedback(addToCart(product) ? 'Đã thêm vào giỏ hàng.' : 'Giỏ hàng đã đạt số lượng hiện có.')}><ShoppingBag size={18} aria-hidden="true" /> Thêm vào giỏ</button>

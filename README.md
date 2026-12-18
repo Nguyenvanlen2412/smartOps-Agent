@@ -250,7 +250,7 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. The storefront calls FastAPI at `http://127.0.0.1:8000` through the `/api` proxy. Set `TECHSHOP_API_TARGET` in `frontend/.env.local` to point the local proxy elsewhere. The catalog, accounts, mock checkout, and orders use the existing API. The cart is kept in the browser tab. Cart and chat checkout collect a delivery address and contact phone number for each order.
+Open the local URL printed by Vite. The storefront calls FastAPI at `http://127.0.0.1:8000` through the `/api` proxy. Set `TECHSHOP_API_TARGET` in `frontend/.env.local` to point the local proxy elsewhere. The catalog (with price range, stock, and sort filters), accounts (`/ho-so`), support tickets (`/ho-tro`), checkout (with shipping method and payment selection), and self-service order management (`/don-hang`) use the existing API. The cart persists in browser `localStorage`. Cart and chat checkout collect a delivery address and contact phone number for each order.
 
 Run `npm run build` from `frontend/` to type-check and build the storefront. For static hosting, route `/api` to FastAPI or set `VITE_API_BASE_URL` at build time, and configure the host to serve `index.html` for storefront routes.
 
@@ -319,6 +319,7 @@ Sign in with `POST /auth/login` using a JSON body with `email` and `password`. T
 |---|---|---|---|
 | **Authentication** | `POST` | `/auth/signup` | Create a customer account and get its generated user ID |
 | **Authentication** | `POST` | `/auth/login` | Sign in and get a bearer token |
+| **Authentication** | `POST` | `/auth/change-password` | Change password for the signed-in user and revoke other sessions |
 | **Authentication** | `POST` | `/auth/logout` | Revoke the session for the supplied bearer token |
 | **Chat** | `POST` | `/chat` | Send a message to the signed-in assistant session |
 | **Orders** | `GET` | `/orders/{order_id}` | Fetch order details by ID |
@@ -339,8 +340,10 @@ Sign in with `POST /auth/login` using a JSON body with `email` and `password`. T
 | | `GET` | `/tickets/{ticket_id}` | Fetch ticket details |
 | | `PATCH` | `/tickets/{ticket_id}` | Admin update of ticket status, assignment, priority, or resolution |
 | **Users** | `GET` | `/users/me`, `/users/me/summary` | Get the signed-in profile or summary |
+| | `PATCH` | `/users/me` | Update signed-in customer name or email |
 | | `GET` | `/users/{user_id}`, `/users/{user_id}/summary` | Get a customer profile or summary |
-| **Transactions**| `GET` | `/transactions/{txn_id}` | Verify financial transaction status |
+| **Transactions**| `GET` | `/transactions/me` | List financial transactions for the signed-in customer |
+| | `GET` | `/transactions/{txn_id}` | Verify financial transaction status |
 | **Emails** | `POST` | `/emails/notify` | Simulate an admin notification to a customer |
 
 ### Chat API

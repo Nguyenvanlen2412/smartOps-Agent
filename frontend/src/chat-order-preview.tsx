@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ClipboardList } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ApiError, confirmOrderPreview, type Order, type OrderChange, type OrderPreview } from './api'
-import { formatOrderStatus, formatPrice } from './catalog'
+import { formatOrderStatus, formatPaymentMethod, formatPrice, formatShippingMethod } from './catalog'
 
 const titles: Record<OrderChange['action'], string> = {
   create: 'Đặt hàng',
@@ -18,10 +18,11 @@ function PreviewDetails({ change }: { change: OrderChange }) {
         <span>{item.name} × {item.quantity}</span><strong>{formatPrice(item.price_vnd * item.quantity)}</strong>
       </li>)}</ul>
       <dl className="chat-preview-details">
+        {change.shipping_method && <div><dt>Vận chuyển</dt><dd>{formatShippingMethod(change.shipping_method)} ({change.shipping_fee_vnd ? formatPrice(change.shipping_fee_vnd) : 'Miễn phí'})</dd></div>}
         <div><dt>Tổng cộng</dt><dd><strong>{formatPrice(change.total_vnd)}</strong></dd></div>
         <div><dt>Địa chỉ giao</dt><dd>{change.delivery_address || 'Chưa có địa chỉ'}</dd></div>
         <div><dt>Số điện thoại giao hàng</dt><dd>{change.contact_phone}</dd></div>
-        <div><dt>Thanh toán</dt><dd>{change.payment === 'Cash on Delivery (COD)' ? 'Khi nhận hàng' : change.payment}</dd></div>
+        <div><dt>Thanh toán</dt><dd>{formatPaymentMethod(change.payment)}</dd></div>
       </dl>
     </>
   }

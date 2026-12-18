@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, LogOut, Package, ShoppingBag, UserRound, Zap } from 'lucide-react'
+import { Bell, LifeBuoy, LogOut, Package, ShoppingBag, UserRound, Zap } from 'lucide-react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { AccountPage, OrdersPage } from './account'
 import { AdminOrdersPage } from './admin-orders'
@@ -7,14 +7,21 @@ import { ApiError, request, type Order, type Product, type Session, useResource 
 import { CartPage, type CartLine } from './cart'
 import { categoryInfo, sortCategories } from './catalog'
 import { ChatWidget } from './chat'
+import { ProfilePage, SupportPage } from './profile'
 import { CatalogPage, PageState, ProductPage, SiteSearch } from './storefront'
 
-function readStorage<T>(key: string, fallback: T): T {
+function readStorage<T>(storage: Storage, key: string, fallback: T): T {
   try {
-    return JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? fallback
+    return JSON.parse(storage.getItem(key) ?? 'null') ?? fallback
   } catch {
     return fallback
   }
+}
+
+function readCart(): CartLine[] {
+  const saved = readStorage<CartLine[]>(localStorage, 'techshop-cart', [])
+  if (saved.length > 0) return saved
+  return readStorage<CartLine[]>(sessionStorage, 'techshop-cart', [])
 }
 
 function Brand() {
@@ -25,8 +32,8 @@ function Brand() {
 }
 
 export default function App() {
-  const [session, setSession] = useState(() => readStorage<Session | null>('techshop-session', null))
-  const [cart, setCart] = useState(() => readStorage<CartLine[]>('techshop-cart', []))
+  const [session, setSession] = useState(() => readStorage<Session | null>(sessionStorage, 'techshop-session', null))
+  const [cart, setCart] = useState<CartLine[]>(readCart)
   const [notice, setNotice] = useState('')
   const [chatOpen, setChatOpen] = useState(false)
   const [orderRevision, setOrderRevision] = useState(0)
@@ -48,7 +55,12 @@ export default function App() {
   }, [session])
 
   useEffect(() => {
-    sessionStorage.setItem('techshop-cart', JSON.stringify(cart))
+    try {
+      localStorage.setItem('techshop-cart', JSON.stringify(cart))
+      sessionStorage.removeItem('techshop-cart')
+    } catch {
+      sessionStorage.setItem('techshop-cart', JSON.stringify(cart))
+    }
   }, [cart])
 
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
@@ -105,6 +117,8 @@ export default function App() {
             {staffToken ? <Link className="staff-queue-nav" to="/quan-ly/don-hang" aria-label={pendingCount ? `${pendingCount} đơn chờ duyệt` : 'Đơn chờ duyệt'} aria-current={pathname === '/quan-ly/don-hang' ? 'page' : undefined}>
               <Bell aria-hidden="true" size={20} /><span>Đơn chờ duyệt</span>{pendingCount > 0 && <b className="cart-count">{pendingCount}</b>}
             </Link> : <Link to="/don-hang" aria-label="Đơn hàng" aria-current={pathname === '/don-hang' ? 'page' : undefined}><Package aria-hidden="true" size={20} /><span>Đơn hàng</span></Link>}
+            {session && <Link to="/ho-tro" aria-label="Hỗ trợ" aria-current={pathname === '/ho-tro' ? 'page' : undefined}><LifeBuoy aria-hidden="true" size={19} /><span>Hỗ trợ</span></Link>}
+            {session && <Link to="/ho-so" aria-label="Hồ sơ" aria-current={pathname === '/ho-so' ? 'page' : undefined}><UserRound aria-hidden="true" size={19} /><span>Hồ sơ</span></Link>}
             {session
               ? <button onClick={signOut} aria-label="Đăng xuất"><LogOut aria-hidden="true" size={19} /><span>Đăng xuất</span></button>
               : <Link to="/tai-khoan" aria-label="Đăng nhập" aria-current={pathname === '/tai-khoan' ? 'page' : undefined}><UserRound aria-hidden="true" size={20} /><span>Đăng nhập</span></Link>}
@@ -135,6 +149,8 @@ export default function App() {
           if (params.get('next') === 'chat') setChatOpen(true)
         }} />} />
         <Route path="/don-hang" element={<OrdersPage key={orderRevision} session={session} onExpire={expire} />} />
+        <Route path="/ho-so" element={<ProfilePage session={session} onExpire={expire} />} />
+        <Route path="/ho-tro" element={<SupportPage session={session} onExpire={expire} />} />
         <Route path="/quan-ly/don-hang" element={<AdminOrdersPage key={staffToken} session={session} queue={queue} onExpire={expire} />} />
         <Route path="/gio-hang" element={<CartPage key={session?.access_token ?? 'guest'} cart={cart} session={session} updateQuantity={updateQuantity} onExpire={expire} onOrdered={() => {
           setCart([])
@@ -146,7 +162,15 @@ export default function App() {
         </main>} />
       </Routes>
       <footer className="site-footer">
-        <div className="store-container footer-main"><Brand /><Link to="/#san-pham">Danh mục sản phẩm</Link></div>
+        <div className="store-container footer-main">
+          <Brand />
+          <div className="footer-links">
+            <Link to="/#san-pham">Danh mục sản phẩm</Link>
+            <Link to="/don-hang">Đơn hàng</Link>
+            <Link to="/ho-tro">Hỗ trợ</Link>
+            <Link to="/ho-so">Hồ sơ</Link>
+          </div>
+        </div>
       </footer>
       <ChatWidget session={session} open={chatOpen} onOpen={setChatOpen} onExpire={expire} onOrderChanged={() => {
         setOrderRevision((value) => value + 1)

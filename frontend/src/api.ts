@@ -10,6 +10,47 @@ export interface Product {
   stock_quantity: number
   description: string | null
   warranty_months: number | null
+  image_url: string | null
+}
+
+export interface UserProfile {
+  user_id: string
+  name: string
+  email: string
+}
+
+export interface UserSummary extends UserProfile {
+  total_orders: number
+  active_orders_count: number
+  active_orders: string[]
+  total_tickets: number
+  open_tickets_count: number
+  open_tickets: string[]
+}
+
+export interface SupportTicket {
+  ticket_id: string
+  user_id: string
+  user_name: string | null
+  issue: string
+  priority: string | null
+  status: string
+  assigned_to: string | null
+  created: string | null
+  created_at: string | null
+  last_update: string | null
+  resolution: string | null
+}
+
+export interface Transaction {
+  transaction_id: string
+  user_id: string
+  amount_vnd: number
+  payment_method: string
+  status: string
+  timestamp: string
+  linked_order: string | null
+  note: string | null
 }
 
 export interface Session {
@@ -36,6 +77,16 @@ export interface Order {
   tracking_number: string | null
   delivery_address: string | null
   contact_phone: string | null
+  shipping_method?: string
+  shipping_fee_vnd?: number
+  subtotal_vnd?: number
+  note?: string | null
+  return_reason?: string | null
+  return_status?: string | null
+  refund_method?: string | null
+  estimated_refund_date?: string | null
+  cancellation_reason?: string | null
+  refund_status?: string | null
   items: OrderItem[]
   total_vnd: number
 }
@@ -45,10 +96,14 @@ type ExistingOrderChange = { order_id: string; current_status: string }
 export interface CheckoutChange {
   action: 'create'
   items: OrderItem[]
+  subtotal_vnd?: number
+  shipping_method?: string
+  shipping_fee_vnd?: number
   total_vnd: number
   delivery_address: string | null
   contact_phone: string
   payment: string
+  note?: string | null
 }
 
 export type OrderChange = CheckoutChange | (ExistingOrderChange & (
@@ -75,10 +130,15 @@ export class ApiError extends Error {
   }
 }
 
-type Options = { token?: string; body?: object; signal?: AbortSignal }
+type Options = {
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+  token?: string
+  body?: object
+  signal?: AbortSignal
+}
 type ApiResult<T> = { data: T; response: Response }
 
-export async function request<T>(path: string, { token, body, signal }: Options = {}): Promise<ApiResult<T>> {
+export async function request<T>(path: string, { method, token, body, signal }: Options = {}): Promise<ApiResult<T>> {
   const headers = new Headers({ Accept: 'application/json' })
   if (token) headers.set('Authorization', `Bearer ${token}`)
   if (body) headers.set('Content-Type', 'application/json')
@@ -87,7 +147,7 @@ export async function request<T>(path: string, { token, body, signal }: Options 
   try {
     response = await fetch(`${apiBase}${path}`, {
       headers,
-      method: body ? 'POST' : 'GET',
+      method: method ?? (body ? 'POST' : 'GET'),
       body: body ? JSON.stringify(body) : undefined,
       signal,
     })
