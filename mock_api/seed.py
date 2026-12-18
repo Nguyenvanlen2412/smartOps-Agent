@@ -22,19 +22,47 @@ def seed_initial_data(session: Session):
         session.add_all(users_data)
         session.commit()
 
-    # Seed Products if missing
-    if not session.exec(select(ProductTable)).first():
-        products_data = [
-            ProductTable(product_id="PROD-001", name="Samsung Galaxy A55 5G", category="Mobile Phones", price_vnd=9490000, stock_quantity=15, description="6.6-inch Super AMOLED screen, Exynos 1480, 50MP camera.", warranty_months=12),
-            ProductTable(product_id="PROD-002", name="Logitech MX Master 3S", category="Computer Accessories", price_vnd=2190000, stock_quantity=30, description="Wireless performance ergonomic mouse with 8K DPI sensor.", warranty_months=12),
-            ProductTable(product_id="PROD-003", name="MacBook Air M3 13-inch", category="Laptops", price_vnd=28990000, stock_quantity=8, description="Apple M3 chip, 8GB RAM, 256GB SSD, Liquid Retina display.", warranty_months=12),
-            ProductTable(product_id="PROD-004", name="Sony WH-1000XM5 Headphones", category="Audio", price_vnd=7490000, stock_quantity=12, description="Industry-leading noise canceling wireless headphones.", warranty_months=12),
-            ProductTable(product_id="PROD-005", name="Xiaomi Smart Band 9", category="Wearables", price_vnd=890000, stock_quantity=50, description="1.62-inch AMOLED screen, 21-day battery life, health tracking.", warranty_months=12),
-            ProductTable(product_id="PROD-006", name="ASUS ROG Zephyrus G14", category="Laptops", price_vnd=34990000, stock_quantity=5, description="AMD Ryzen 9, RTX 4060, 16GB RAM, ROG Nebula Display.", warranty_months=24),
-            ProductTable(product_id="PROD-007", name="Keychron Q1 Pro Mechanical Keyboard", category="Computer Accessories", price_vnd=4500000, stock_quantity=20, description="QMK/VIA wireless custom mechanical keyboard, aluminum body.", warranty_months=12),
-            ProductTable(product_id="PROD-008", name="iPad Air M2 11-inch", category="Tablets", price_vnd=16990000, stock_quantity=10, description="Apple M2 chip, 11-inch Liquid Retina, Wi-Fi 128GB.", warranty_months=12),
-        ]
-        session.add_all(products_data)
+    # Seed Products (preserve existing stock/prices, backfill images and newly added catalog items)
+    products_data = [
+        ProductTable(product_id="PROD-001", name="Samsung Galaxy A55 5G", category="Mobile Phones", price_vnd=9490000, stock_quantity=15, description="6.6-inch Super AMOLED screen, Exynos 1480, 50MP camera.", warranty_months=12, image_url="/media/product-1.webp"),
+        ProductTable(product_id="PROD-002", name="Logitech MX Master 3S", category="Computer Accessories", price_vnd=2190000, stock_quantity=30, description="Wireless performance ergonomic mouse with 8K DPI sensor.", warranty_months=12, image_url="/media/product-2.webp"),
+        ProductTable(product_id="PROD-003", name="MacBook Air M3 13-inch", category="Laptops", price_vnd=28990000, stock_quantity=8, description="Apple M3 chip, 8GB RAM, 256GB SSD, Liquid Retina display.", warranty_months=12, image_url="/media/product-3.webp"),
+        ProductTable(product_id="PROD-004", name="Sony WH-1000XM5 Headphones", category="Audio", price_vnd=7490000, stock_quantity=12, description="Industry-leading noise canceling wireless headphones.", warranty_months=12, image_url="/media/product-4.webp"),
+        ProductTable(product_id="PROD-005", name="Xiaomi Smart Band 9", category="Wearables", price_vnd=890000, stock_quantity=50, description="1.62-inch AMOLED screen, 21-day battery life, health tracking.", warranty_months=12, image_url="/media/product-5.webp"),
+        ProductTable(product_id="PROD-006", name="ASUS ROG Zephyrus G14", category="Laptops", price_vnd=34990000, stock_quantity=5, description="AMD Ryzen 9, RTX 4060, 16GB RAM, ROG Nebula Display.", warranty_months=24, image_url="/media/product-6.webp"),
+        ProductTable(product_id="PROD-007", name="Keychron Q1 Pro Mechanical Keyboard", category="Computer Accessories", price_vnd=4500000, stock_quantity=20, description="QMK/VIA wireless custom mechanical keyboard, aluminum body.", warranty_months=12, image_url="/media/product-7.webp"),
+        ProductTable(product_id="PROD-008", name="iPad Air M2 11-inch", category="Tablets", price_vnd=16990000, stock_quantity=10, description="Apple M2 chip, 11-inch Liquid Retina, Wi-Fi 128GB.", warranty_months=12, image_url="/media/product-8.webp"),
+        ProductTable(product_id="PROD-009", name="Dell XPS 13 9340", category="Laptops", price_vnd=36990000, stock_quantity=6, description="Intel Core Ultra 7, 16GB RAM, 512GB SSD, 13.4-inch FHD+ InfinityEdge.", warranty_months=24),
+        ProductTable(product_id="PROD-010", name="Lenovo ThinkPad X1 Carbon Gen 12", category="Laptops", price_vnd=42500000, stock_quantity=4, description="Intel Core Ultra 7, 32GB RAM, 1TB SSD, ultra-light carbon fiber chassis.", warranty_months=24),
+        ProductTable(product_id="PROD-011", name="Acer Swift Go 14 OLED", category="Laptops", price_vnd=18990000, stock_quantity=11, description="Intel Core Ultra 5, 16GB RAM, 512GB SSD, 2.8K 90Hz OLED display.", warranty_months=24),
+        ProductTable(product_id="PROD-012", name="HP Pavilion 15 Student Edition", category="Laptops", price_vnd=14490000, stock_quantity=14, description="AMD Ryzen 5, 16GB RAM, 512GB SSD, thin and light for office and study.", warranty_months=24),
+        ProductTable(product_id="PROD-013", name="iPhone 16 Pro 256GB", category="Mobile Phones", price_vnd=31990000, stock_quantity=9, description="6.3-inch Super Retina XDR 120Hz, A18 Pro chip, titanium design, 48MP triple camera.", warranty_months=12),
+        ProductTable(product_id="PROD-014", name="Samsung Galaxy S24 Ultra 256GB", category="Mobile Phones", price_vnd=27490000, stock_quantity=7, description="6.8-inch Dynamic AMOLED 2X, Snapdragon 8 Gen 3, built-in S Pen, 200MP camera.", warranty_months=12),
+        ProductTable(product_id="PROD-015", name="Xiaomi Redmi Note 13 Pro 5G", category="Mobile Phones", price_vnd=7990000, stock_quantity=22, description="6.67-inch 1.5K AMOLED 120Hz, Snapdragon 7s Gen 2, 200MP OIS camera, 67W fast charge.", warranty_months=12),
+        ProductTable(product_id="PROD-016", name="OPPO Reno12 5G", category="Mobile Phones", price_vnd=11990000, stock_quantity=0, description="6.7-inch curved AMOLED 120Hz, AI portrait camera, 80W SuperVOOC charging.", warranty_months=12),
+        ProductTable(product_id="PROD-017", name="Samsung Galaxy Tab S9 FE", category="Tablets", price_vnd=9990000, stock_quantity=13, description="10.9-inch 90Hz display, IP68 water resistance, S Pen included in box.", warranty_months=12),
+        ProductTable(product_id="PROD-018", name="Xiaomi Pad 6 256GB", category="Tablets", price_vnd=8490000, stock_quantity=16, description="11-inch 2.8K 144Hz display, Snapdragon 870, quad Dolby Atmos speakers.", warranty_months=12),
+        ProductTable(product_id="PROD-019", name="iPad Pro M4 11-inch", category="Tablets", price_vnd=28990000, stock_quantity=4, description="Ultra Retina XDR Tandem OLED display, Apple M4 chip, Wi-Fi 256GB.", warranty_months=12),
+        ProductTable(product_id="PROD-020", name="Apple AirPods Pro 2 USB-C", category="Audio", price_vnd=5990000, stock_quantity=18, description="Active Noise Cancellation, Adaptive Audio, H2 chip. Non-returnable once opened.", warranty_months=12),
+        ProductTable(product_id="PROD-021", name="JBL Charge 5 Bluetooth Speaker", category="Audio", price_vnd=3690000, stock_quantity=25, description="Portable waterproof IP67 speaker, 20-hour playtime, built-in powerbank.", warranty_months=12),
+        ProductTable(product_id="PROD-022", name="Sennheiser Momentum 4 Wireless", category="Audio", price_vnd=8290000, stock_quantity=0, description="Audiophile 42mm transducers, adaptive ANC, up to 60 hours battery life.", warranty_months=24),
+        ProductTable(product_id="PROD-023", name="Apple Watch Series 10 42mm GPS", category="Wearables", price_vnd=10990000, stock_quantity=11, description="Thinnest Apple Watch, wide-angle OLED display, sleep apnea notifications.", warranty_months=12),
+        ProductTable(product_id="PROD-024", name="Garmin Forerunner 265", category="Wearables", price_vnd=11690000, stock_quantity=8, description="AMOLED GPS running smartwatch, multi-band GNSS, training readiness metrics.", warranty_months=12),
+        ProductTable(product_id="PROD-025", name="Anker PowerCore 24K 140W PowerBank", category="Computer Accessories", price_vnd=2490000, stock_quantity=28, description="24,000mAh portable charger with smart digital display and bi-directional 140W USB-C.", warranty_months=18),
+        ProductTable(product_id="PROD-026", name="UGREEN Revodok Pro 9-in-1 USB-C Hub", category="Computer Accessories", price_vnd=890000, stock_quantity=35, description="4K 60Hz HDMI, 100W PD charging, 1Gbps Ethernet, SD/TF card reader.", warranty_months=12),
+        ProductTable(product_id="PROD-027", name="Razer DeathAdder V3 Pro", category="Computer Accessories", price_vnd=3290000, stock_quantity=17, description="63g ultra-lightweight wireless esports mouse, Focus Pro 30K optical sensor.", warranty_months=24),
+        ProductTable(product_id="PROD-028", name="Baseus 100W USB-C Braided Cable 2m", category="Computer Accessories", price_vnd=290000, stock_quantity=60, description="Durable nylon braided fast-charging USB-C cable with E-Marker chip.", warranty_months=6),
+    ]
+    changed_products = False
+    for prod in products_data:
+        existing = session.get(ProductTable, prod.product_id)
+        if existing is None:
+            session.add(prod)
+            changed_products = True
+        elif existing.image_url is None and prod.image_url is not None:
+            existing.image_url = prod.image_url
+            changed_products = True
+    if changed_products:
         session.commit()
 
     # Seed Orders & Order Items if missing

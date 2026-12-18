@@ -3,7 +3,7 @@ import os
 from sqlalchemy import inspect
 from sqlmodel import SQLModel, create_engine, Session
 
-from mock_api.models import AuthAccountTable, OrderItemTable, OrderTable
+from mock_api.models import AuthAccountTable, OrderItemTable, OrderTable, ProductTable
 
 # Set SQLite database file path in mock_api directory
 base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -33,6 +33,17 @@ def init_db():
         order_columns = schema.get_columns(OrderTable.__tablename__)
         if not any(column["name"] == "contact_phone" for column in order_columns):
             connection.exec_driver_sql("ALTER TABLE orders ADD COLUMN contact_phone VARCHAR")
+        if not any(column["name"] == "shipping_method" for column in order_columns):
+            connection.exec_driver_sql(
+                "ALTER TABLE orders ADD COLUMN shipping_method VARCHAR NOT NULL DEFAULT 'Standard'"
+            )
+        if not any(column["name"] == "shipping_fee_vnd" for column in order_columns):
+            connection.exec_driver_sql(
+                "ALTER TABLE orders ADD COLUMN shipping_fee_vnd INTEGER NOT NULL DEFAULT 0"
+            )
+        product_columns = schema.get_columns(ProductTable.__tablename__)
+        if not any(column["name"] == "image_url" for column in product_columns):
+            connection.exec_driver_sql("ALTER TABLE products ADD COLUMN image_url VARCHAR")
 
 
 def get_db():

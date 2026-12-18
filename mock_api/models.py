@@ -62,6 +62,7 @@ class ProductTable(SQLModel, table=True):
     stock_quantity: int
     description: str
     warranty_months: int = Field(default=12)
+    image_url: Optional[str] = None
 
 
 class OrderItemTable(SQLModel, table=True):
@@ -92,6 +93,8 @@ class OrderTable(SQLModel, table=True):
     tracking_number: Optional[str] = None
     delivery_address: Optional[str] = None
     contact_phone: str | None = None
+    shipping_method: str = Field(default="Standard", sa_column_kwargs={"server_default": "Standard"})
+    shipping_fee_vnd: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
     note: Optional[str] = None
     return_reason: Optional[str] = None
     return_status: Optional[str] = None

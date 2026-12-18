@@ -74,6 +74,13 @@ class LoginResponse(BaseModel):
     role: Role
 
 
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: SecretStr = Field(min_length=1, max_length=1024)
+    new_password: SecretStr = Field(description="12 to 1024 characters")
+
+
 @router.post("/signup", response_model=SignupResponse, status_code=status.HTTP_201_CREATED)
 def signup(body: SignupRequest, db: Session = Depends(get_db)):
     password = body.password.get_secret_value()
@@ -138,6 +145,52 @@ def _login_account(body: LoginRequest, db: Session) -> AuthAccountTable | None:
 
 async def _clear_chat_session(request: Request, session_id: str) -> None:
     request.app.state.chat_sessions.pop(session_id, None)
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(
+    body: ChangePasswordRequest,
+    actor: CurrentUser,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> Response:
+    new_password = body.new_password.get_secret_value()
+    if not 12 <= len(new_password) <= 1024:
+        raise HTTPException(status_code=422, detail="Password must contain 12 to 1024 characters.")
+
+    account = db.get(AuthAccountTable, actor.user_id)
+    password_hash = account.password_hash if account else DUMMY_PASSWORD_HASH
+    if (
+        not verify_password(body.current_password.get_secret_value(), password_hash)
+        or account is None
+        or not account.is_active
+    ):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+    new_hash = hash_password(new_password)
+    db.rollback()
+    db.exec(text("BEGIN IMMEDIATE"))
+    account = db.get(AuthAccountTable, actor.user_id)
+    if account is None or not account.is_active or account.password_hash != password_hash:
+        raise unauthorized()
+
+    other_session_ids = list(db.exec(
+        select(AuthSessionTable.session_id).where(
+            AuthSessionTable.user_id == actor.user_id,
+            AuthSessionTable.session_id != actor.session_id,
+        )
+    ).all())
+    account.password_hash = new_hash
+    db.add(account)
+    db.exec(delete(AuthSessionTable).where(
+        AuthSessionTable.user_id == actor.user_id,
+        AuthSessionTable.session_id != actor.session_id,
+    ))
+    db.commit()
+    for session_id in other_session_ids:
+        background_tasks.add_task(_clear_chat_session, request, session_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

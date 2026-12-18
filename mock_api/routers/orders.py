@@ -16,8 +16,24 @@ from sqlmodel import Session, select
 from mock_api.auth import CurrentUser, Principal, require_admin, require_owner, unauthorized
 from mock_api.database import get_db
 from mock_api.models import (
-    AWAITING_CONFIRMATION, AuthSessionTable, OrderActionTable, OrderItemTable, OrderReceiptTable, OrderTable, ProductTable,
+    AWAITING_CONFIRMATION, AuthSessionTable, OrderActionTable, OrderItemTable,
+    OrderReceiptTable, OrderTable, ProductTable, TransactionTable,
 )
+
+
+ShippingMethod = Literal["Standard", "Express", "Same-Day"]
+FREE_SHIPPING_THRESHOLD_VND = 500_000
+SHIPPING_FEES_VND: dict[str, int] = {
+    "Standard": 30_000,
+    "Express": 60_000,
+    "Same-Day": 90_000,
+}
+
+
+def calculate_shipping_fee(subtotal_vnd: int, shipping_method: str) -> int:
+    if shipping_method == "Standard" and subtotal_vnd >= FREE_SHIPPING_THRESHOLD_VND:
+        return 0
+    return SHIPPING_FEES_VND.get(shipping_method, 30_000)
 
 
 class CreateOrderItem(BaseModel):
@@ -34,6 +50,7 @@ class CreateOrderRequest(BaseModel):
     payment: str
     contact_phone: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=32)]
     delivery_address: Optional[str] = None
+    shipping_method: ShippingMethod = "Standard"
     note: Optional[str] = None
     user_id: Optional[str] = None
 
@@ -113,6 +130,8 @@ PREVIEW_LIFETIME_SECONDS = 300
 
 def format_order(order: OrderTable) -> dict:
     """Format OrderTable instance with explicit dict representation and items."""
+    subtotal_vnd = sum(item.quantity * item.price_vnd for item in order.items)
+    shipping_fee_vnd = order.shipping_fee_vnd or 0
     return {
         "order_id": order.order_id,
         "customer": order.customer,
@@ -126,6 +145,9 @@ def format_order(order: OrderTable) -> dict:
         "tracking_number": order.tracking_number,
         "delivery_address": order.delivery_address,
         "contact_phone": order.contact_phone,
+        "shipping_method": order.shipping_method,
+        "shipping_fee_vnd": shipping_fee_vnd,
+        "subtotal_vnd": subtotal_vnd,
         "note": order.note,
         "return_reason": order.return_reason,
         "return_status": order.return_status,
@@ -133,7 +155,7 @@ def format_order(order: OrderTable) -> dict:
         "estimated_refund_date": order.estimated_refund_date,
         "cancellation_reason": order.cancellation_reason,
         "refund_status": order.refund_status,
-        "total_vnd": sum(item.quantity * item.price_vnd for item in order.items),
+        "total_vnd": subtotal_vnd + shipping_fee_vnd,
         "items": [
             {"product_id": item.product_id, "name": item.name, "quantity": item.quantity, "price_vnd": item.price_vnd}
             for item in order.items
@@ -177,7 +199,11 @@ def _create_order(
         if not db.exec(select(OrderTable).where(OrderTable.order_id == order_id)).first():
             break
 
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    now_dt = datetime.now()
+    today_str = now_dt.strftime("%Y-%m-%d")
+    subtotal_vnd = sum(product.price_vnd * quantity for product, quantity in products)
+    shipping_fee_vnd = calculate_shipping_fee(subtotal_vnd, body.shipping_method)
+    total_vnd = subtotal_vnd + shipping_fee_vnd
     new_order = OrderTable(
         order_id=order_id,
         customer=actor.name,
@@ -187,6 +213,8 @@ def _create_order(
         order_date=today_str,
         delivery_address=body.delivery_address,
         contact_phone=body.contact_phone,
+        shipping_method=body.shipping_method,
+        shipping_fee_vnd=shipping_fee_vnd,
         note=body.note
     )
     db.add(new_order)
@@ -200,6 +228,22 @@ def _create_order(
             quantity=quantity,
             price_vnd=product.price_vnd,
         ))
+
+    is_cod = "cod" in body.payment.lower() or "cash" in body.payment.lower()
+    while True:
+        txn_id = f"TXN-{now_dt.strftime('%Y%m%d')}-{secrets.randbelow(90000) + 10000}"
+        if db.get(TransactionTable, txn_id) is None:
+            break
+    db.add(TransactionTable(
+        transaction_id=txn_id,
+        user_id=actor.user_id,
+        amount_vnd=total_vnd,
+        payment_method=body.payment,
+        status="Pending" if is_cod else "Completed",
+        timestamp=now_dt.isoformat(timespec="seconds"),
+        linked_order=order_id,
+        note="Payable upon delivery" if is_cod else "Simulated storefront payment authorized",
+    ))
 
     return new_order
 
@@ -301,9 +345,14 @@ def _preview_action(action: OrderAction, actor: Principal, db: Session) -> Order
     if isinstance(action, CreateOrderAction):
         products = _checkout_products(action.items, db)
         lines = _checkout_lines(products)
+        subtotal_vnd = sum(product.price_vnd * quantity for product, quantity in products)
+        shipping_fee_vnd = calculate_shipping_fee(subtotal_vnd, action.shipping_method)
         payload["checkout_quote"] = lines
         change["items"] = lines
-        change["total_vnd"] = sum(product.price_vnd * quantity for product, quantity in products)
+        change["subtotal_vnd"] = subtotal_vnd
+        change["shipping_method"] = action.shipping_method
+        change["shipping_fee_vnd"] = shipping_fee_vnd
+        change["total_vnd"] = subtotal_vnd + shipping_fee_vnd
     elif order is not None:
         change["order_id"] = order.order_id
         change["current_status"] = order.status

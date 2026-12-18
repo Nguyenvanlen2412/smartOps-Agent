@@ -25,6 +25,15 @@ router = APIRouter(
 )
 
 
+@router.get("/me", response_model=list[TransactionResponse], summary="List transactions for the signed-in customer")
+def list_my_transactions(actor: CurrentUser, db: Session = Depends(get_db)):
+    txns = db.exec(
+        select(TransactionTable).where(TransactionTable.user_id == actor.user_id)
+    ).all()
+    txns.sort(key=lambda t: t.timestamp or "", reverse=True)
+    return [t.model_dump() for t in txns]
+
+
 @router.get("/{txn_id}", response_model=TransactionResponse, summary="Get transaction details")
 def get_transaction(txn_id: str, actor: CurrentUser, db: Session = Depends(get_db)):
     """

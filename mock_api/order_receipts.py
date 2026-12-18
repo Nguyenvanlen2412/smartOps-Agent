@@ -62,7 +62,11 @@ def _receipt_message(settings: OrderEmailSettings, order: OrderTable, customer: 
     lines = [
         f"{item.name} × {item.quantity} — {vnd(item.price_vnd * item.quantity)}" for item in order.items
     ]
-    total = sum(item.price_vnd * item.quantity for item in order.items)
+    subtotal = sum(item.price_vnd * item.quantity for item in order.items)
+    shipping_fee = order.shipping_fee_vnd or 0
+    if shipping_fee > 0:
+        lines.append(f"Phí vận chuyển ({order.shipping_method}): {vnd(shipping_fee)}")
+    total = subtotal + shipping_fee
     message.set_content("\n".join([
         f"Xin chào {customer.name},", "",
         f"TechShop đã nhận đơn hàng {order.order_id} của bạn.", "",
